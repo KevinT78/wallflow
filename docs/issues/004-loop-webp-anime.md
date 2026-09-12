@@ -1,11 +1,18 @@
 # Issue 004 — Boucle infinie cassée sur les WebP animés
 
-> **Statut : 🔴 Rouverte — tentative revertée.** Le changement proposé
+> **Statut : 🟡 Atténuée, pas résolue — ne pas clore.** Le changement proposé
 > (`image-display-duration=inf` → `keep-open=yes`) a été implémenté puis **annulé** :
 > vérifié en live, `keep-open=yes` fige le WebP animé sur sa **1ère** image (pire que l'état
 > initial). L'hypothèse des *Implementation Decisions* est donc **fausse** sur la libmpv
 > embarquée (v0.41.0). Code revenu à `image-display-duration=inf`. À ne retenter qu'avec
 > vérification live à chaque essai d'option mpv.
+>
+> Depuis, le cache ffmpeg (`WallpaperCache`, écart DESIGN.md perf) **atténue** le bug sans le
+> corriger : un `.webp` animé converti en `.mp4` boucle correctement une fois la conversion
+> promue (`loop-file=inf` sur un vrai flux vidéo, plus l'ambiguïté image/animation ffmpeg côté
+> mpv). Le bug **subsiste** pendant les ~20-30s de la conversion (l'original `.webp` joue tel
+> quel, figé après une boucle) et **entièrement** si `ffmpeg.exe` est absent (le cache est une
+> optimisation best-effort, jamais un point de défaillance — voir WallpaperCache).
 
 > **Triage** : `ready-for-agent`
 > Issu de la session grilling du 2026-07-18.

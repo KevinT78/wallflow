@@ -7,21 +7,19 @@ using Microsoft.Win32;
 namespace Wallflow;
 
 /// <summary>
-/// Pause auto : app au premier plan en plein écran, PC sur batterie, ou économie d'énergie.
-/// Détection immédiate par hook WinEvent (changement de premier plan) + SystemEvents (puissance),
-/// avec le timer 2 s en filet de sécurité si un événement était raté. Émet ShouldPauseChanged
-/// uniquement quand l'état bascule (le Poll est idempotent).
+/// Pause auto : app au premier plan en plein écran ou en fenêtre maximisée, session verrouillée,
+/// PC sur batterie, ou économie d'énergie. Détection immédiate par hook WinEvent (changement de
+/// premier plan) + SystemEvents (puissance, verrou de session), avec le timer 10 s en filet de
+/// sécurité si un événement était raté. Émet ShouldPauseChanged uniquement quand l'état bascule
+/// (le Poll est idempotent).
 /// </summary>
 public sealed class ActivityMonitor
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int Left, Top, Right, Bottom; }
-
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
-    private static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+    private static extern bool GetWindowRect(IntPtr hwnd, out WallpaperHost.RECT rect);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int maxCount);
@@ -33,8 +31,22 @@ public sealed class ActivityMonitor
     private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod,
         WinEventDelegate proc, uint idProcess, uint idThread, uint dwFlags);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    // Layout Win32 complet requis pour que ShowCmd tombe au bon offset (cf. WallpaperHost.RECT).
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WINDOWPLACEMENT
+    {
+        public int Length, Flags, ShowCmd;
+        public POINT MinPosition, MaxPosition;
+        public WallpaperHost.RECT NormalPosition;
+    }
+
     [DllImport("user32.dll")]
-    private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+    private static extern bool GetWindowPlacement(IntPtr hwnd, ref WINDOWPLACEMENT placement);
+
+    private const int SW_SHOWMAXIMIZED = 3;
 
     private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
         int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
@@ -53,7 +65,7 @@ public sealed class ActivityMonitor
     public static bool Disabled { get; set; }
 
     private bool _lastShouldPause;
-    private IntPtr _foregroundHook;
+    private bool _sessionLocked;
     private readonly WinEventDelegate _hookProc = (_, _, _, _, _, _, _) => { };
 
     public ActivityMonitor()
@@ -61,31 +73,32 @@ public sealed class ActivityMonitor
         if (Disabled) return;
 
         // Filet de sécurité : rattrape tout état que les événements ci-dessous auraient raté.
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
         timer.Tick += (_, _) => Poll();
         timer.Start();
 
         // Détection immédiate du plein écran : le hook est livré sur la thread qui l'a posé
         // (celle du Dispatcher, qui pompe les messages) — le callback tourne donc sur le thread UI.
+        // Le handle retourné n'est jamais décroché (process lifetime, cf. suppression de Dispose/
+        // UnhookWinEvent — aucun appelant) : seul _hookProc doit rester vivant, ce que garantit
+        // désormais AppService en gardant ActivityMonitor dans un champ (pas une variable locale).
         _hookProc = (_, _, _, _, _, _, _) => Poll();
-        _foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground,
+        var hook = SetWinEventHook(EventSystemForeground, EventSystemForeground,
             IntPtr.Zero, _hookProc, 0, 0, WineventOutOfContext);
-        if (_foregroundHook == IntPtr.Zero)
+        if (hook == IntPtr.Zero)
             Log.Warn("SetWinEventHook(EVENT_SYSTEM_FOREGROUND) a échoué — détection plein écran réduite au polling");
 
         // Changement de source d'alimentation / sortie de veille → réévaluer immédiatement.
         SystemEvents.PowerModeChanged += (_, _) => Poll();
-    }
 
-    /// <summary>Relâche le hook. L'app ne le dispose jamais en pratique (process lifetime),
-    /// mais les tests et un éventuel futur cycle de vie propre peuvent s'en servir.</summary>
-    public void Dispose()
-    {
-        if (_foregroundHook != IntPtr.Zero)
+        // Win+L laissait mpv décoder pour un écran verrouillé que personne ne voit.
+        SystemEvents.SessionSwitch += (_, e) =>
         {
-            UnhookWinEvent(_foregroundHook);
-            _foregroundHook = IntPtr.Zero;
-        }
+            if (e.Reason == SessionSwitchReason.SessionLock) _sessionLocked = true;
+            else if (e.Reason == SessionSwitchReason.SessionUnlock) _sessionLocked = false;
+            else return;
+            Poll();
+        };
     }
 
     private void Poll()
@@ -96,7 +109,7 @@ public sealed class ActivityMonitor
         // PowerGetActiveOverlayScheme sous Windows 10, cf. crash 2026-08-03).
         try
         {
-            var shouldPause = OnBattery() || EnergySaverActive() || FullscreenAppActive();
+            var shouldPause = _sessionLocked || OnBattery() || EnergySaverActive() || DesktopObscured();
             if (shouldPause == _lastShouldPause) return;
             _lastShouldPause = shouldPause;
             ShouldPauseChanged?.Invoke(shouldPause);
@@ -134,18 +147,37 @@ public sealed class ActivityMonitor
 
     private static bool _energySaverUnsupported;
 
-    private static bool FullscreenAppActive()
+    // Renommée (ex-FullscreenAppActive) : couvre désormais aussi la fenêtre maximisée, pas
+    // seulement le vrai plein écran (jeu, vidéo F11) — son ancien nom serait devenu un mensonge.
+    private static bool DesktopObscured()
     {
         var fg = GetForegroundWindow();
         if (fg == IntPtr.Zero) return false;
 
         var sb = new StringBuilder(64);
         GetClassName(fg, sb, sb.Capacity);
-        // Le bureau lui-même couvre l'écran — ne pas se mettre en pause à cause de soi ou du shell.
-        if (sb.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
 
         if (!GetWindowRect(fg, out var r)) return false;
-        var b = Screen.FromHandle(fg).Bounds;
-        return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+        var bounds = Screen.FromHandle(fg).Bounds;
+        var b = new WallpaperHost.RECT { Left = bounds.Left, Top = bounds.Top, Right = bounds.Right, Bottom = bounds.Bottom };
+
+        var placement = new WINDOWPLACEMENT { Length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        var showCmd = GetWindowPlacement(fg, ref placement) ? placement.ShowCmd : 0;
+
+        return IsDesktopObscured(r, b, showCmd, sb.ToString());
+    }
+
+    /// <summary>Décision pure, testable unitairement (le reste — GetForegroundWindow, GetWindowRect,
+    /// GetWindowPlacement — est du Win32 pur, non mockable). Vrai si la fenêtre au premier plan
+    /// masque tout l'écran : vrai plein écran (rect == bounds) OU fenêtre maximisée (showCmd ==
+    /// SW_SHOWMAXIMIZED — une maximisée s'arrête à la zone de travail, donc rect.Bottom &lt; bounds.Bottom,
+    /// ce que le seul test de rect ratait). Le garde-fou shell (Progman/WorkerW/Shell_TrayWnd) reste
+    /// nécessaire : c'est nous-mêmes ou le bureau, jamais une "app" à mettre en pause pour.</summary>
+    public static bool IsDesktopObscured(WallpaperHost.RECT window, WallpaperHost.RECT bounds, int showCmd, string className)
+    {
+        if (className is "Progman" or "WorkerW" or "Shell_TrayWnd") return false;
+        if (showCmd == SW_SHOWMAXIMIZED) return true;
+        return window.Left <= bounds.Left && window.Top <= bounds.Top &&
+               window.Right >= bounds.Right && window.Bottom >= bounds.Bottom;
     }
 }

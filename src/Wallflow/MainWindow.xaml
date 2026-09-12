@@ -54,14 +54,14 @@
         <!-- Zone 2 : barre du bas, 3 contrôles icône alignés à droite -->
         <StackPanel Grid.Row="2" Orientation="Horizontal"
                     HorizontalAlignment="Right" Margin="16,8,16,16">
-            <ui:Button x:Name="PlayPauseButton" Click="OnPauseToggle"
+            <ui:Button Click="OnPauseToggle"
                        ToolTip="Lecture / Pause" Margin="0,0,8,0">
                 <ui:Button.Icon>
                     <ui:SymbolIcon x:Name="PlayPauseIcon" Symbol="Pause24" />
                 </ui:Button.Icon>
             </ui:Button>
 
-            <ui:Button x:Name="SettingsButton" Click="OnSettingsButtonClick"
+            <ui:Button Click="OnSettingsButtonClick"
                        ToolTip="Réglages">
                 <ui:Button.Icon>
                     <ui:SymbolIcon Symbol="Settings24" />
@@ -86,6 +86,9 @@
 
                     <ui:ToggleSwitch x:Name="LoopToggle" Content="Boucle infinie" />
                     <ui:ToggleSwitch x:Name="AutoStartToggle" Content="Démarrer avec Windows" Margin="0,8,0,0" />
+                    <ui:ToggleSwitch x:Name="AutoPauseToggle"
+                                     Content="Pause auto (plein écran / fenêtre maximisée / verrou)"
+                                     Margin="0,8,0,0" />
 
                     <Separator Margin="0,12" />
 

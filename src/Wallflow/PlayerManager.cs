@@ -26,7 +26,11 @@ public sealed class PlayerManager : IPlayerManager, IDisposable
         // bureau noir jusqu'au prochain Apply manuel. Les deux chemins événementiels ne rattrapent
         // PAS ce cas : PowerModes.Resume → ResyncLight recharge dans les hosts morts, et
         // DisplaySettingsChanged → Rebuild sort tôt puisque la config d'écrans n'a pas bougé.
-        _hostWatchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        // 30s et pas 5s : un EnumWindows complet (via HostsAlive/FindWorkerW) toutes les 5s coûte
+        // pour un événement qui survient quelques fois par jour. Le pire cas "bureau noir" passe de
+        // 5s à 30s — acceptable seulement parce qu'EnsureHostsAlive rattrape désormais aussi le cas
+        // _entries vidé (avant : jamais rattrapé du tout, cf. la garde ci-dessous).
+        _hostWatchdog = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _hostWatchdog.Tick += (_, _) => EnsureHostsAlive();
         _hostWatchdog.Start();
     }
@@ -46,7 +50,10 @@ public sealed class PlayerManager : IPlayerManager, IDisposable
         // ActivityMonitor.Poll : une surveillance best-effort ne doit jamais tuer l'app.
         try
         {
-            if (_current is { } path && _entries.Count > 0 && !HostsAlive()) Load(path);
+            // _entries.Count == 0 doit AUSSI redéclencher : c'est l'état que laisse un
+            // EnsurePlayers ayant vidé _entries après un CreateHostFor en échec (3 tentatives) —
+            // avec l'ancienne garde (_entries.Count > 0), le watchdog ne retentait alors plus jamais.
+            if (_current is { } path && (_entries.Count == 0 || !HostsAlive())) Load(path);
         }
         catch (Exception ex)
         {

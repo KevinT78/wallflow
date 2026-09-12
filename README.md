@@ -1,7 +1,8 @@
 # Wallflow
 
-Application Windows qui applique un wallpaper animé (GIF, WebP animé, vidéo) ou fixe derrière les
-icônes du bureau, sur tous les écrans, avec pause automatique en plein écran ou sur batterie.
+Application Windows qui applique un wallpaper animé (GIF, WebP animé, vidéo — mp4/webm/mkv) ou fixe
+derrière les icônes du bureau, sur tous les écrans, avec pause automatique (débrayable) en plein
+écran, fenêtre maximisée, session verrouillée ou sur batterie.
 
 > Glossaire : [CONTEXT.md](./CONTEXT.md) · Doc : [docs/README.md](./docs/README.md) ·
 > Décisions produit : [DESIGN.md](./DESIGN.md)

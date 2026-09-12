@@ -34,6 +34,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         Speed20.Checked += OnSpeedChanged;
         LoopToggle.Click += OnLoopToggle;
         AutoStartToggle.Click += OnAutoStartToggle;
+        AutoPauseToggle.Click += OnAutoPauseToggle;
 
         _service.StateChanged += () => Dispatcher.Invoke(RefreshUi);
         // L'erreur de lecture arrive sur la thread d'événements mpv → marshaling vers le thread UI.
@@ -48,6 +49,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         PlayPauseIcon.Symbol = _service.ManualPause ? SymbolRegular.Play24 : SymbolRegular.Pause24;
 
         AutoStartToggle.IsChecked = _service.Settings.AutoStart;
+        AutoPauseToggle.IsChecked = _service.Settings.AutoPauseEnabled;
         LoopToggle.IsChecked = _service.Settings.Loop;
         switch (_service.Settings.VideoFit)
         {
@@ -72,11 +74,15 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     // des récents ou le wallpaper actif a bougé — pas à chaque StateChanged (ex. toggle pause/vitesse).
     private void RefreshGrid()
     {
-        var recents = _service.Recents;
-        var key = AppService.GridKey(recents, _service.ActiveWallpaper);
+        // Clé calculée sur les récents BRUTS (zéro I/O) : _service.Recents fait un File.Exists par
+        // entrée (potentiellement un UNC/NAS éteint → gel jusqu'au timeout SMB), et cette méthode
+        // tourne à chaque StateChanged (toggle pause/vitesse/fit/loop), pas seulement au vrai
+        // changement de grille. Le filtrage réel n'a lieu que si la clé a effectivement bougé.
+        var key = AppService.GridKey(_service.Settings.Recents, _service.ActiveWallpaper);
         if (key == _gridKey) return;
         _gridKey = key;
 
+        var recents = _service.Recents;
         RecentsList.Items.Clear();
         RecentsList.Items.Add(BuildPlusTile(empty: recents.Count == 0));
         foreach (var path in recents)
@@ -266,6 +272,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 
     private void OnAutoStartToggle(object sender, RoutedEventArgs e) =>
         _service.SetAutoStart(AutoStartToggle.IsChecked == true);
+
+    private void OnAutoPauseToggle(object sender, RoutedEventArgs e) =>
+        _service.SetAutoPauseEnabled(AutoPauseToggle.IsChecked == true);
 
     private void OnRemoveWallpaper(object sender, RoutedEventArgs e) =>
         _service.RemoveWallpaper();

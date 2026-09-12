@@ -145,9 +145,10 @@ public partial class App : Application
         {
             g.DrawImage(BaseTrayBitmap, new Rectangle(0, 0, size, size));
             var badge = new Rectangle(size / 2, size / 2, size / 2, size / 2);
-            g.FillEllipse(new SolidBrush(VermillonCreme), badge);
+            using var badgeBrush = new SolidBrush(VermillonCreme);
+            g.FillEllipse(badgeBrush, badge);
             var bar = Math.Max(1, badge.Width / 5);
-            var glyph = new SolidBrush(VermillonEncre);
+            using var glyph = new SolidBrush(VermillonEncre);
             if (paused)
             {
                 g.FillRectangle(glyph, badge.X + bar, badge.Y + bar, bar, badge.Height - 2 * bar);
@@ -183,6 +184,19 @@ public partial class App : Application
                 Dispatcher.Invoke(ShowWindow);
         }) { IsBackground = true };
         thread.Start();
+    }
+
+    // Filet de dernier recours : sans ça, une exception non gérée sur le thread UI (ex. libmpv-2.dll
+    // absente → DllNotFoundException à mpv_create, cf. MpvPlayer) tue le process avant même que le
+    // tray n'existe — pas de fenêtre, pas d'icône, pas une ligne de log. C'est aussi le filet du
+    // clic dans la grille (MainWindow.TryApply ne gère que le retour false d'Apply, pas une exception).
+    private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+    {
+        Log.Warn($"Exception non gérée sur le thread UI : {e.Exception.GetType().Name} : {e.Exception.Message}");
+        System.Windows.MessageBox.Show(
+            $"Wallflow a rencontré une erreur inattendue et va continuer :\n{e.Exception.Message}",
+            "Wallflow", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+        e.Handled = true;
     }
 
     private void OnExit(object sender, ExitEventArgs e)

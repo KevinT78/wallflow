@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace Wallflow;
@@ -31,8 +30,15 @@ public sealed class AppService
     public event Action<string>? PlaybackError;
 
     private readonly IPlayerManager _players;
+    private readonly ActivityMonitor _monitor;
     private bool _manualPause;
     private bool _autoPause;
+
+    /// <summary>Dernier état brut remonté par le monitor (plein écran/maximisé/verrou/énergie), avant
+    /// application du réglage AutoPauseEnabled — recalculé quand ce réglage change en cours de
+    /// session (voir SetAutoPauseEnabled), sinon cocher/décocher le toggle pendant une pause auto
+    /// ne la lèverait/poserait pas avant le prochain changement d'état du monitor.</summary>
+    private bool _lastMonitorShouldPause;
 
     /// <summary>Vrai dès que les players affichent un Wallpaper dans ce process. Détection runtime de
     /// la transition « aucun Wallpaper actif → actif » — le persisté Settings.LastWallpaper ne l'est
@@ -49,15 +55,16 @@ public sealed class AppService
         _players.PlaybackError += message => PlaybackError?.Invoke(message);
         Settings = Settings.Load();
         WallpaperCache.PruneOrphans(Settings.Recents); // purge le cache des sources supprimées pendant l'arrêt
+        WallpaperCache.PruneStaleTmp(); // .tmp.mp4 présent au démarrage = déchet d'un kill précédent
+        Log.PruneOldLogs();
         WriteRunKey();
         WallpaperHost.Init();
 
-        var monitor = new ActivityMonitor();
-        monitor.ShouldPauseChanged += shouldPause =>
-        {
-            _autoPause = shouldPause && Settings.AutoPauseEnabled;
-            ApplyPauseState();
-        };
+        // Champ (pas variable locale) : sinon rien ne racine le délégué WinEvent passé à
+        // SetWinEventHook au-delà du DispatcherTimer qui capture indirectement `monitor` — un futur
+        // changement de timer le rendrait collectable et le prochain callback système crasherait.
+        _monitor = new ActivityMonitor();
+        _monitor.ShouldPauseChanged += shouldPause => OnUiThread(() => ApplyMonitorState(shouldPause));
 
         // Ces événements système arrivent sur des threads système ; PlayerManager n'est pas
         // thread-safe → tout est marshallé vers le thread UI avant de toucher aux players.
@@ -90,8 +97,15 @@ public sealed class AppService
         _players.ApplySettings(Settings);
         if (Settings.LastWallpaper is { } last && File.Exists(last))
         {
-            Log.Info($"Restauration du dernier wallpaper au démarrage : {last}");
-            Apply(last);
+            try
+            {
+                Log.Info($"Restauration du dernier wallpaper au démarrage : {last}");
+                Apply(last);
+            }
+            // Un host introuvable (InvalidOperationException) ou tout autre échec de restauration
+            // ne doit pas empêcher l'app de démarrer (tray, fenêtre) — voir App.OnStartup pour le
+            // filet équivalent côté crash non géré.
+            catch (Exception ex) { Log.Warn($"Restauration du dernier wallpaper échouée ({ex.GetType().Name} : {ex.Message})"); }
         }
     }
 
@@ -216,6 +230,31 @@ public sealed class AppService
         StateChanged?.Invoke();
     }
 
+    /// <summary>Recalcule _autoPause depuis le dernier état brut du monitor, pas seulement écrit le
+    /// réglage : sans ça, décocher pendant une pause auto active ne la lèverait qu'au prochain
+    /// changement d'état du monitor (transition-only, voir _lastMonitorShouldPause).</summary>
+    public void SetAutoPauseEnabled(bool enabled)
+    {
+        Settings.AutoPauseEnabled = enabled;
+        Settings.Save();
+        _autoPause = _lastMonitorShouldPause && enabled;
+        ApplyPauseState();
+        StateChanged?.Invoke();
+    }
+
+    private void ApplyMonitorState(bool shouldPause)
+    {
+        _lastMonitorShouldPause = shouldPause;
+        _autoPause = shouldPause && Settings.AutoPauseEnabled;
+        ApplyPauseState();
+    }
+
+    /// <summary>Isolation des tests uniquement (même famille que SkipRunKey/DirOverride) : simule
+    /// une transition remontée par le monitor d'activité, sans hook système réel
+    /// (ActivityMonitor.Disabled les coupe en test) ni Dispatcher WPF (OnUiThread est un no-op sans
+    /// Application.Current, toujours vrai sous xunit).</summary>
+    public void SimulateMonitorShouldPauseChanged(bool shouldPause) => ApplyMonitorState(shouldPause);
+
     public void ApplyPlaybackSettings(bool save = true)
     {
         if (save) Settings.Save();
@@ -230,13 +269,18 @@ public sealed class AppService
     }
 
     /// <summary>Marshale vers le thread UI (les événements SystemEvents arrivent sur des threads
-    /// système). Sans Application (tests, shutdown) : no-op sûr.</summary>
+    /// système). Sans Application (tests, shutdown) : no-op sûr. Ne catche plus par TYPE
+    /// d'exception : seul un Dispatcher réellement arrêté est un no-op légitime — toute autre
+    /// exception (ex. InvalidOperationException de WallpaperHost.CreateHostFor après 3 tentatives)
+    /// doit être loggée plutôt qu'avalée silencieusement (voir docs/issues, bureau noir définitif).</summary>
     private void OnUiThread(Action action)
     {
         var app = System.Windows.Application.Current;
         if (app == null) return;
-        try { app.Dispatcher.Invoke(action); }
-        catch (InvalidOperationException) { /* Dispatcher arrêté pendant le shutdown */ }
+        var dispatcher = app.Dispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+        try { dispatcher.Invoke(action); }
+        catch (Exception ex) { Log.Warn($"Action UI échouée ({ex.GetType().Name} : {ex.Message})"); }
     }
 
     /// <summary>Coupe l'écriture de la clé Run. Isolation des tests uniquement — sans ça,

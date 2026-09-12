@@ -28,7 +28,7 @@ public static class WallpaperCache
     private static string CacheDir => DirOverride ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Wallflow", "cache");
 
-    public static bool IsConvertible(string path) =>
+    private static bool IsConvertible(string path) =>
         Convertible.Contains(Path.GetExtension(path).ToLowerInvariant());
 
     /// <summary>Chemin du mp4 déjà converti pour ce fichier, ou null (pas convertible, pas encore
@@ -62,13 +62,26 @@ public static class WallpaperCache
                                 $"-c:v libx264 -preset veryfast -crf 20 -movflags +faststart -an \"{tmp}\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,
+                    RedirectStandardError = true,
                 };
                 using var proc = Process.Start(psi)!;
-                proc.WaitForExit();
+                // Lu AVANT WaitForExit : -loglevel error peut remplir le pipe stderr et bloquer
+                // ffmpeg s'il n'est consommé qu'après (deadlock classique Process/redirection).
+                var stderrTask = proc.StandardError.ReadToEndAsync();
+                var exited = proc.WaitForExit(120_000);
+                if (!exited)
+                {
+                    // Un ffmpeg parti en boucle (fichier corrompu, flux infini) survivait sinon à la
+                    // fermeture de Wallflow — sans borne, WaitForExit() ne rendait jamais la main.
+                    proc.Kill(entireProcessTree: true);
+                    Log.Warn($"Conversion tuée après 120s (timeout) : {path}");
+                    if (File.Exists(tmp)) File.Delete(tmp);
+                    return;
+                }
                 if (proc.ExitCode != 0 || !File.Exists(tmp) || new FileInfo(tmp).Length == 0)
                 {
                     if (proc.ExitCode != 0)
-                        Log.Warn($"Conversion échouée ({proc.ExitCode}) : {path}");
+                        Log.Warn($"Conversion échouée ({proc.ExitCode}) : {path} — {stderrTask.Result.Trim()}");
                     if (File.Exists(tmp)) File.Delete(tmp);
                     return;
                 }
@@ -105,6 +118,20 @@ public static class WallpaperCache
             if (active.Contains(file)) continue;
             try { File.Delete(file); }
             catch (Exception ex) { Log.Warn($"Purge cache orpheline échouée pour {file} ({ex.Message})"); }
+        }
+    }
+
+    /// <summary>Supprime les .tmp.mp4 restés dans le cache : tout .tmp.mp4 présent AU DÉMARRAGE est
+    /// forcément un déchet d'un kill précédent (aucune conversion ne peut être en cours à l'instant
+    /// où le process vient de naître) — donc appelé une seule fois, depuis le ctor d'AppService, pas
+    /// à chaque écriture comme PruneOrphans (qui, lui, doit épargner les conversions en cours).</summary>
+    public static void PruneStaleTmp()
+    {
+        if (Disabled || !Directory.Exists(CacheDir)) return;
+        foreach (var file in Directory.EnumerateFiles(CacheDir, "*.tmp.mp4"))
+        {
+            try { File.Delete(file); }
+            catch (Exception ex) { Log.Warn($"Purge tmp orpheline échouée pour {file} ({ex.Message})"); }
         }
     }
 

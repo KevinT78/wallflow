@@ -1,10 +1,11 @@
 # Issue 006 — Vitesse en paliers + indication (volume compris)
 
-> **Statut : ✅ Implémentée** (TDD, 8 tests `SpeedPaliers`). Helper pur `SpeedPaliers.Nearest`,
-> 4 boutons radio de vitesse dans la fenêtre, readout `%` du volume. Vérif visuelle du câblage
-> UI restant à faire côté utilisateur.
+> **Statut : ✅ Implémentée** pour la partie vitesse (TDD, 8+ tests `SpeedPaliers`). Helper pur
+> `SpeedPaliers.Nearest`, 4 boutons radio de vitesse dans la fenêtre. **Le volet volume/readout `%`
+> est obsolète** : le son a été retiré entièrement du produit depuis (décision `menu-tray-vermillon`,
+> 2026-08-10, voir DESIGN.md et issue 003) — plus de slider de volume dans la fenêtre du tout.
 
-> **Triage** : `ready-for-agent`
+> **Triage** : implémentée, plus `ready-for-agent`.
 > Issu de la session grilling du 2026-07-18.
 
 ## Problem Statement

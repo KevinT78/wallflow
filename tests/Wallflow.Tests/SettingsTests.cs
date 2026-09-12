@@ -76,6 +76,22 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Save_WhenDirCannotBeCreated_DoesNotThrow()
+    {
+        // Contrôle négatif : avant le fix (pas de try/catch dans Save), l'IOException de
+        // Directory.CreateDirectory se propage jusqu'à l'appelant (ex. un Click handler) — ce test
+        // échoue sur le code d'avant. Un fichier plat à l'emplacement du dossier attendu reproduit
+        // de façon déterministe l'échec visé (disque plein / dossier verrouillé produiraient la
+        // même IOException, mais ne sont pas reproductibles à la demande).
+        using var iso = new TestIsolation();
+        File.WriteAllBytes(Settings.DirOverride!, []); // "dossier" en fait un fichier : CreateDirectory lève
+
+        var ex = Record.Exception(() => new Settings { Speed = 1.5 }.Save());
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
     public void Save_PurgesRecentsPointingToMissingFiles()
     {
         using var iso = new TestIsolation();

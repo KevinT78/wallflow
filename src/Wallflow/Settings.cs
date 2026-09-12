@@ -49,22 +49,29 @@ public class Settings
 
     public void Save()
     {
-        // Purge les récents dont le fichier a disparu (écart relevé en doc : la grille les filtrait
-        // déjà à l'affichage, mais le JSON gardait les chemins morts). Un réseau temporairement
-        // injoignable perdrait l'entrée — assumé, comme le filtrage d'affichage existant.
-        Recents.RemoveAll(p => !File.Exists(p));
-
-        Directory.CreateDirectory(Dir);
-        // Écriture atomique : temp puis rename par-dessus l'original, flush durable avant.
-        // Un crash en plein WriteAllText corrompait settings.json (perte des récents/réglages).
-        var tmp = FilePath + ".tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var writer = new StreamWriter(fs))
+        try
         {
-            writer.Write(JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-            writer.Flush();
-            fs.Flush(true);
+            // Purge les récents dont le fichier a disparu (écart relevé en doc : la grille les filtrait
+            // déjà à l'affichage, mais le JSON gardait les chemins morts). Un réseau temporairement
+            // injoignable perdrait l'entrée — assumé, comme le filtrage d'affichage existant.
+            Recents.RemoveAll(p => !File.Exists(p));
+
+            Directory.CreateDirectory(Dir);
+            // Écriture atomique : temp puis rename par-dessus l'original, flush durable avant.
+            // Un crash en plein WriteAllText corrompait settings.json (perte des récents/réglages).
+            var tmp = FilePath + ".tmp";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(fs))
+            {
+                writer.Write(JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+                writer.Flush();
+                fs.Flush(true);
+            }
+            File.Move(tmp, FilePath, overwrite: true);
         }
-        File.Move(tmp, FilePath, overwrite: true);
+        // Disque plein / dossier en lecture seule / antivirus verrouillant le .tmp : mêmes symptômes
+        // qu'un Load corrompu (voir ci-dessus), best-effort plutôt que de faire remonter l'IOException
+        // jusqu'à un Click handler.
+        catch (Exception ex) { Log.Warn($"settings.json illisible/inscriptible, réglage non persisté ({ex.Message})"); }
     }
 }

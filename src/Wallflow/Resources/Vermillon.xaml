@@ -19,7 +19,6 @@
     <Color x:Key="VermillonAccentTint">#FFF3F0</Color>
     <Color x:Key="VermillonLavandeTint">#E4E0EA</Color>
     <Color x:Key="VermillonLavandeDark">#5B5470</Color>
-    <SolidColorBrush x:Key="VermillonEncreBrush" Color="{StaticResource VermillonEncre}" />
     <SolidColorBrush x:Key="VermillonAccentBrush" Color="{StaticResource VermillonAccent}" />
 
     <!--  Ombre portée dure : offset net, zéro flou (à l'opposé du DropShadow Fluent standard)  -->

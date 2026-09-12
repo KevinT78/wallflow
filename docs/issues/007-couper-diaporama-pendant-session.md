@@ -1,6 +1,11 @@
 # Issue 007 — Couper/restaurer le diaporama Windows pendant la session
 
-> **Triage** : `ready-for-agent`
+> **Statut : ✅ Implémentée.** `WallpaperHost` (COM `IDesktopWallpaper`), `IPlayerManager.
+> PauseSlideshowIfActive`/`ResumeSlideshow`/`EnsureSlideshowPaused`, orchestration dans
+> `AppService` (`Apply`, `RemoveWallpaper`, `EnsureSlideshowStillPaused`), couverte par
+> `AppServiceTests`. `gh issue list` ne montre aucune issue ouverte sur ce dépôt.
+>
+> **Triage** : implémentée, plus `ready-for-agent`.
 > Issu de `/to-issues` sur [docs/PRD-anti-flicker-diaporama.md](../PRD-anti-flicker-diaporama.md)
 > (session grilling + domain-modeling du 2026-07-19).
 

@@ -292,8 +292,10 @@ public static class WallpaperHost
         void Enable([MarshalAs(UnmanagedType.Bool)] bool enable);
     }
 
+    // Public : réutilisée par ActivityMonitor (GetWindowRect/GetWindowPlacement partagent ce layout)
+    // pour éviter une seconde déclaration du même struct P/Invoke.
     [StructLayout(LayoutKind.Sequential)]
-    private struct RECT { public int Left, Top, Right, Bottom; }
+    public struct RECT { public int Left, Top, Right, Bottom; }
 
     [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IShellItem

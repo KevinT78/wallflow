@@ -1,6 +1,10 @@
 # Issue 008 — Résilience crash : snapshot du diaporama persisté
 
-> **Triage** : `ready-for-agent`
+> **Statut : ✅ Implémentée.** `Settings.SlideshowSnapshot` (nullable, sérialisé), consommé par
+> `AppService.Apply`/`RemoveWallpaper`/`Shutdown`. Couverte par `AppServiceTests` et
+> `SettingsTests` (round-trip JSON). `gh issue list` ne montre aucune issue ouverte sur ce dépôt.
+>
+> **Triage** : implémentée, plus `ready-for-agent`.
 > Issu de `/to-issues` sur [docs/PRD-anti-flicker-diaporama.md](../PRD-anti-flicker-diaporama.md)
 > (session grilling + domain-modeling du 2026-07-19).
 

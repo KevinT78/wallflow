@@ -1,8 +1,9 @@
 # Wallflow
 
 Wallflow est une application Windows qui applique un **wallpaper** animé (GIF, WebP animé, vidéo) ou
-fixe derrière les icônes du bureau, sur tous les écrans, avec une pause automatique quand une
-application passe en plein écran ou que le PC est sur batterie.
+fixe derrière les icônes du bureau, sur tous les écrans, avec une pause automatique (débrayable)
+quand une application passe en plein écran ou en fenêtre maximisée, que la session est verrouillée,
+ou que le PC est sur batterie.
 Ce fichier est un glossaire — le vocabulaire canonique du domaine, rien d'autre.
 
 > **Vue produit** : [docs/VUE-PRODUIT.md](./docs/VUE-PRODUIT.md) · **Architecture technique** :
@@ -23,7 +24,7 @@ _Avoid_: user, client
 ### Objets métier
 
 **Wallpaper** :
-Le fichier média appliqué en fond d'écran : GIF, WebP animé, mp4/webm ou image fixe. Un seul
+Le fichier média appliqué en fond d'écran : GIF, WebP animé, mp4/webm/mkv ou image fixe. Un seul
 `Wallpaper` actif à la fois, affiché à l'identique sur tous les écrans, selon les `Réglages de
 lecture` courants (par défaut : en boucle, muet, cadré « cover », vitesse normale). C'est le
 dernier appliqué qui est restauré au démarrage de Windows.
@@ -50,8 +51,10 @@ que par l'`Utilisateur`.
 _Avoid_: stop (la lecture reprend où elle en était, rien n'est déchargé)
 
 **Pause auto** :
-Arrêt de la lecture décidé par l'application quand une app est en plein écran ou que le PC est sur
-batterie / économie d'énergie. Se lève seule quand la condition disparaît.
+Arrêt de la lecture décidé par l'application quand une app est en plein écran ou en fenêtre
+maximisée, que la session est verrouillée, ou que le PC est sur batterie / économie d'énergie. Se
+lève seule quand la condition disparaît. Débrayable (toggle Réglages, `AutoPauseEnabled`) —
+désactivée, aucune de ces conditions ne met en pause.
 
 **Retirer le fond d'écran** :
 Action de l'`Utilisateur` (bouton fenêtre ou menu tray) qui supprime le `Wallpaper` actif : il n'y
@@ -68,7 +71,8 @@ _Avoid_: préférences, options, settings (dans la prose)
 
 **Réglages de lecture** :
 Les trois réglages qui gouvernent comment le `Wallpaper` est joué : **cadrage** (cover / fit /
-fill), **boucle** (on/off) et **vitesse** (0.25x–4x). Globaux (pas par wallpaper), appliqués
+fill), **boucle** (on/off) et **vitesse** — persistée en continu (0.25x–4.0x) mais l'UI n'expose que
+4 paliers atteignables (0.5x, 1x, 1.5x, 2x). Globaux (pas par wallpaper), appliqués
 immédiatement, persistés. Le son est retiré du produit (`Wallpaper` toujours muet, aucun contrôle
 de volume) — voir écart DESIGN.md du 2026-08-10.
 _Avoid_: options de lecture, paramètres vidéo, volume, muet (ce ne sont plus des réglages)

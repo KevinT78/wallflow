@@ -517,11 +517,62 @@ public class AppServiceTests
         Assert.Contains("Wallflow_WakeRelaunch", args);
     }
 
+    [Fact]
+    public void Constructor_RestorationThrows_DoesNotCrash()
+    {
+        // Contrôle négatif : avant le fix (pas de try/catch autour de la restauration en ctor),
+        // ce test lève l'InvalidOperationException hors du constructeur et échoue — la même classe
+        // d'échec que WallpaperHost.CreateHostFor après 3 tentatives (bureau noir définitif).
+        using var iso = new TestIsolation();
+        var file = iso.CreateTempMedia(".gif");
+        new Settings { LastWallpaper = file }.Save();
+        var pm = new FakePlayerManager { LoadThrows = true };
+
+        var ex = Record.Exception(() => new AppService(pm));
+
+        Assert.Null(ex);
+    }
+
+    [Fact]
+    public void SetAutoPauseEnabled_False_LiftsAnActiveAutoPause()
+    {
+        // Le piège documenté en Phase 3.1 : _autoPause n'est recalculé que sur transition de
+        // ShouldPauseChanged. Décocher pendant une pause auto active doit quand même la lever
+        // immédiatement, pas seulement au prochain changement d'état du monitor.
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager();
+        var svc = new AppService(pm);
+        svc.SimulateMonitorShouldPauseChanged(true); // ex. plein écran détecté
+        Assert.Equal(1, pm.PauseAllCalls);
+
+        svc.SetAutoPauseEnabled(false);
+
+        Assert.Equal(1, pm.ResumeAllCalls);
+    }
+
+    [Fact]
+    public void SetAutoPauseEnabled_True_AppliesPauseIfMonitorAlreadyShouldPause()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager();
+        var svc = new AppService(pm);
+        svc.Settings.AutoPauseEnabled = false;
+        svc.SimulateMonitorShouldPauseChanged(true); // état brut déjà "devrait pauser", mais désactivé
+        Assert.Equal(0, pm.PauseAllCalls);
+
+        svc.SetAutoPauseEnabled(true);
+
+        Assert.Equal(1, pm.PauseAllCalls);
+    }
+
     private sealed class FakePlayerManager : IPlayerManager
     {
         public Settings? LastApplied { get; private set; }
         public bool Cleared { get; private set; }
         public bool LoadCalled { get; private set; }
+        public bool LoadThrows { get; set; }
+        public int PauseAllCalls { get; private set; }
+        public int ResumeAllCalls { get; private set; }
         public event Action<string>? PlaybackError;
         public void RaisePlaybackError(string message) => PlaybackError?.Invoke(message);
 
@@ -536,9 +587,13 @@ public class AppServiceTests
         public SlideshowSnapshot? LastResumed { get; private set; }
 
         public void ApplySettings(Settings settings) => LastApplied = settings;
-        public void Load(string path) => LoadCalled = true;
-        public void PauseAll() { }
-        public void ResumeAll() { }
+        public void Load(string path)
+        {
+            LoadCalled = true;
+            if (LoadThrows) throw new InvalidOperationException("host introuvable (simulé)");
+        }
+        public void PauseAll() => PauseAllCalls++;
+        public void ResumeAll() => ResumeAllCalls++;
         public void Rebuild() { }
         public void Resync() => ResyncCalls++;
         public void ResyncLight() { }

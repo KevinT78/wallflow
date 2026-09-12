@@ -4,7 +4,7 @@ namespace Wallflow;
 /// seule la présentation se restreint à ces valeurs nommées.</summary>
 public static class SpeedPaliers
 {
-    public static readonly double[] Values = [0.5, 1.0, 1.5, 2.0];
+    private static readonly double[] Values = [0.5, 1.0, 1.5, 2.0];
 
     /// <summary>Palier le plus proche de <paramref name="speed"/>. Hors plage → borne la plus proche.
     /// Égalité (ex. 1.75, pile entre 1.5 et 2.0) → palier supérieur.</summary>

@@ -14,13 +14,13 @@ Source de vérité produit. Tout écart doit être argumenté ici avant d'être 
 | Sujet | Décision |
 |---|---|
 | Cible | App distribuable, Windows 10/11 uniquement |
-| Formats | GIF, WebP animé, mp4/webm, images fixes — pas de HTML |
+| Formats | GIF, WebP animé, mp4/webm/mkv, images fixes — pas de HTML |
 | Stack | .NET 8 + WPF, libmpv comme moteur de lecture unique, P/Invoke pour WorkerW |
 | Multi-écran | Même wallpaper sur tous les écrans (une instance mpv par écran) |
-| Performance | Pause automatique si app en plein écran OU sur batterie/économie d'énergie. Non négociable. |
+| Performance | Pause automatique si app en plein écran OU sur batterie/économie d'énergie. **Écart (passe d'améliorations 2026-09-12, voir section dédiée ci-dessous)** : étendue à la fenêtre maximisée et au verrou de session, et rendue débrayable (toggle Réglages) — « non négociable » ne tenait plus dès lors qu'un toggle existe. |
 | Lecture | Défauts : muet, cadrage cover, boucle infinie. **Écart (branche `feat/playback-settings`)** : réglages de lecture livrés — cadrage, vitesse par paliers, boucle (voir [docs/PRD-reglages-lecture.md](docs/PRD-reglages-lecture.md)). **Écart (carte `menu-tray-vermillon`, 2026-08-10)** : le son est retiré entièrement (UI fenêtre/tray + `Settings.Volume`/`Muted` + plumbing mpv) — l'app reste muette en dur, aucun contrôle de volume nulle part. |
 | UI | Icône tray + fenêtre minimale : drag & drop, grille des récents, bouton pause |
-| Démarrage | Auto-start via clé registre `Run` écrite par l'app (toggle), démarre dans le tray, restaure le dernier wallpaper |
+| Démarrage | Auto-start via clé registre `Run` écrite par l'app (toggle), démarre dans le tray, restaure le dernier wallpaper. **Écart (non documenté avant cette passe)** : une tâche planifiée `Wallflow_WakeRelaunch` (Planificateur de tâches, déclenchée sur sortie de veille/veille prolongée — Power-Troubleshooter EventID 1) relance l'app si Windows l'a tuée pendant une veille prolongée ; la clé `Run` seule ne se rejoue qu'à l'ouverture de session. Écrite/retirée en même temps que la clé `Run` (`AppService.WriteWakeTask`). |
 | Distribution | Zip portable seul, GitHub Releases. Pas d'installeur, pas de Store. |
 | Nom | Wallflow — `wallflow.exe` |
 
@@ -98,8 +98,12 @@ nulle part dans l'app (voir table des décisions figées, ligne Lecture). La bar
 
 ### Conventions et défauts (décidés, non re-discutables sans argument)
 
-- **Esthétique** : Fluent Windows 11 natif à fond, via Wpf.Ui déjà embarqué — `Mica` en backdrop,
-  contrôles Fluent, icônes Segoe Fluent, accent système. Zéro nouvelle dépendance de style.
+- ~~**Esthétique** : Fluent Windows 11 natif à fond, via Wpf.Ui déjà embarqué — `Mica` en backdrop,
+  contrôles Fluent, icônes Segoe Fluent, accent système. Zéro nouvelle dépendance de style.~~
+  **Écart appliqué** (voir « habillage Vermillon » ci-dessus) : `MainWindow.xaml` est passée à
+  `WindowBackdropType="None"` et à la palette Vermillon (`Resources/Vermillon.xaml`, accent
+  `#FF3B21` en dur) — c'est fait, pas « pas encore implémenté » comme l'affirmait cette ligne.
+  Polices embarquées (`Shippori Mincho`, csproj). Le tray, lui, reste Fluent/Dark natif, intouché.
 - **Fenêtre** : redimensionnable, ~640×480 par défaut, grille responsive (wrap).
 - **Erreurs** (« format non supporté ou fichier introuvable ») : Snackbar/InfoBar éphémère en bas
   de la grille — plus de StatusText dans un bandeau.

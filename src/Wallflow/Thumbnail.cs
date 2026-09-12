@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -10,6 +11,12 @@ namespace Wallflow;
 /// </summary>
 public static class Thumbnail
 {
+    // Mémoïsation en mémoire process (pas de cache disque) : la grille se reconstruit à chaque
+    // changement de récents/wallpaper actif (voir MainWindow.RefreshGrid) et relançait sinon un
+    // décodage shell par tuile à chaque fois. Le BitmapSource est déjà Freeze() → partageable
+    // tel quel entre threads/instances de la grille.
+    private static readonly ConcurrentDictionary<string, BitmapSource?> Cache = new(StringComparer.OrdinalIgnoreCase);
+
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IShellItemImageFactory
     {
@@ -28,6 +35,15 @@ public static class Thumbnail
     private static extern bool DeleteObject(IntPtr hObject);
 
     public static BitmapSource? For(string path, int size = 160)
+    {
+        var key = $"{path}|{size}";
+        if (Cache.TryGetValue(key, out var cached)) return cached;
+        var result = Decode(path, size);
+        Cache[key] = result;
+        return result;
+    }
+
+    private static BitmapSource? Decode(string path, int size)
     {
         try
         {

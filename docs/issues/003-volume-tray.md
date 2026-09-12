@@ -1,9 +1,10 @@
 # Issue 003 — Volume dans le tray
 
-> **Statut : ⚠️ Partiellement implémentée**
->
-> Critère non satisfait :
-> - Un slider (ou équivalent WPF-UI) continu 0-100 : le tray n'a que 4 boutons discrets (25%, 50%, 75%, 100%)
+> **Statut : ⛔ Obsolète — son retiré du produit.** Décision `menu-tray-vermillon` (2026-08-10,
+> voir DESIGN.md) : plus aucun contrôle de volume nulle part, `Wallpaper` toujours muet en dur
+> (`MpvPlayer.cs` `mute=yes`). `Settings.Volume`/`Muted` et tout le plumbing associé ont été
+> retirés. `gh issue list` ne montre aucune issue ouverte sur ce dépôt — ce fichier ne doit plus
+> se lire comme un travail restant.
 
 ## What to build
 
