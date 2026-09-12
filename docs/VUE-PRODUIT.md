@@ -3,15 +3,16 @@
 > **Niveau 1 / 2** — Document de présentation, destiné à un lecteur non technique.
 > Pour le détail d'implémentation, voir [ARCHITECTURE-TECHNIQUE.md](./ARCHITECTURE-TECHNIQUE.md).
 > Le vocabulaire employé ici est défini dans [../CONTEXT.md](../CONTEXT.md).
-> _Généré au commit `afdfd3e` (2026-08-20)._
-<!-- doc-provenance: commit=afdfd3e generated=2026-08-20 -->
+> _Généré au commit `e5a5e92` (2026-09-13)._
+<!-- doc-provenance: commit=e5a5e92 generated=2026-09-13 -->
 
 ## En une phrase
 
 Wallflow permet à un **Utilisateur** Windows de transformer n'importe quel GIF, WebP animé, vidéo ou
 image en **wallpaper** (fond d'écran) animé, d'un simple glisser-déposer — l'application vit dans la
-zone de notification, se met en **pause auto** dès qu'un jeu passe en plein écran ou que le PC est
-sur batterie, et restaure le wallpaper à chaque démarrage de Windows.
+zone de notification, se met en **pause auto** (débrayable) dès qu'un jeu passe en plein écran,
+qu'une fenêtre est maximisée, que la session est verrouillée ou que le PC est sur batterie, et
+restaure le wallpaper à chaque démarrage de Windows.
 
 ## Le rôle unique
 
@@ -37,9 +38,11 @@ mindmap
       Clic droit : ouvrir l'emplacement du fichier
     ⏸️ Pause
       Bouton pause manuelle
-      Pause auto en plein écran
+      Pause auto en plein écran ou fenêtre maximisée
+      Pause auto à la session verrouillée
       Pause auto sur batterie
       Pause auto en mode Économie d'énergie
+      Débrayable depuis les Réglages
       Icône de la zone de notification reflète lecture/pause en un coup d'œil
       Info-bulle de la zone de notification : nom du wallpaper actif
     🎛️ Lecture
@@ -55,6 +58,7 @@ mindmap
       Les deux accessibles depuis la fenêtre
     ⚙️ Réglages
       Démarrage avec Windows
+      Pause auto activable/désactivable
       Restauration au démarrage
       Se relance tout seul si l'app a disparu pendant une veille prolongée
 ```
@@ -69,7 +73,7 @@ flowchart TD
     A[L'utilisateur ouvre Wallflow] --> B[Il dépose un GIF ou une vidéo dans la fenêtre]
     B --> C[Le fichier devient le fond d'écran, sur tous les écrans]
     C --> D[La fenêtre se ferme, Wallflow reste dans la zone de notification]
-    D --> E{"Un jeu passe en plein écran ?<br/>PC sur batterie ?"}
+    D --> E{"Plein écran, fenêtre maximisée,<br/>session verrouillée ou PC sur batterie ?"}
     E -->|oui| F[Pause auto : l'animation s'arrête]
     F -->|la condition disparaît| C
     E -->|non| C
@@ -88,9 +92,11 @@ flowchart TD
    joue est repérable d'un coup d'œil à son badge dans la grille, et sans même ouvrir la fenêtre à
    l'icône de la zone de notification (lecture/pause) et à son info-bulle (nom du wallpaper actif).
 3. Wallflow s'efface dans la zone de notification ; l'utilisateur n'y repense plus.
-4. Quand un jeu ou une vidéo passe en plein écran, que le portable passe sur batterie, ou que le
-   mode Économie d'énergie s'active, l'animation se met en pause toute seule — zéro impact sur les
-   performances ou l'autonomie.
+4. Quand un jeu ou une vidéo passe en plein écran, qu'une fenêtre est maximisée, que la session
+   Windows est verrouillée, que le portable passe sur batterie, ou que le mode Économie d'énergie
+   s'active, l'animation se met en pause toute seule — zéro impact sur les performances ou
+   l'autonomie. Ce comportement se désactive entièrement depuis les Réglages pour qui préfère que
+   le wallpaper continue de jouer en toutes circonstances.
 5. Au redémarrage de Windows, le wallpaper revient sans aucune action ; même chose si l'application
    avait disparu pendant une longue mise en veille prolongée — elle se relance toute seule au réveil.
    Et si c'est Windows qui a repris la main sur le bureau pendant la veille, l'application s'en
@@ -107,7 +113,7 @@ graph LR
     U -->|re-clique dans| R[Récents]
     R -->|ré-applique| W
     W -->|affiché sur| E[Chaque écran]
-    S[Système Windows] -->|plein écran / batterie| P[Pause auto]
+    S[Système Windows] -->|plein écran / maximisée / verrou / batterie| P[Pause auto]
     P -->|suspend| W
 ```
 
@@ -146,7 +152,7 @@ flowchart LR
 | Brique | Rôle |
 |--------|------|
 | Fenêtre + icône de notification | Le seul point de contact : déposer un fichier, revoir les récents, mettre en pause. |
-| Cœur de l'application | Décide quoi jouer et quand se mettre en pause ; surveille plein écran et batterie. |
+| Cœur de l'application | Décide quoi jouer et quand se mettre en pause ; surveille plein écran, fenêtre maximisée, verrou de session et batterie (débrayable). |
 | Lecteur mpv | Décode et affiche tous les formats (GIF, WebP, vidéo, image), toujours sans son, selon les réglages de lecture (cadrage, boucle, vitesse). |
 | Convertisseur | Transforme une fois pour toutes les GIF/WebP animés en vidéo économe, en arrière-plan — l'animation devient quasi invisible dans la consommation du PC. |
 | Sauvegarde locale | Un petit fichier sur le PC : wallpaper courant, récents, réglages. Rien ne quitte la machine. |

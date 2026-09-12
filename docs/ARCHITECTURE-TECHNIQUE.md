@@ -4,8 +4,8 @@
 > Vue produit : [VUE-PRODUIT.md](./VUE-PRODUIT.md) · Glossaire : [../CONTEXT.md](../CONTEXT.md) ·
 > Décisions produit : [../DESIGN.md](../DESIGN.md).
 > Les diagrammes ci-dessous sont en **Mermaid** : ils s'affichent directement sur GitHub.
-> _Généré au commit `afdfd3e` (2026-08-20)._
-<!-- doc-provenance: commit=afdfd3e generated=2026-08-20 -->
+> _Généré au commit `e5a5e92` (2026-09-13)._
+<!-- doc-provenance: commit=e5a5e92 generated=2026-09-13 -->
 
 ## Stack
 
@@ -19,7 +19,7 @@
 | Vignettes | API shell `IShellItemImageFactory`, décodage **asynchrone** (thread pool + Dispatcher) | `Thumbnail.cs`, `MainWindow.BuildThumb` |
 | Conversion perf | ffmpeg.exe embarqué (build ≥ 7.1 requis pour le webp animé, `lib/` hors git comme libmpv) : GIF/webp → mp4 H.264 en cache pour récupérer le décodage matériel | `WallpaperCache.cs` |
 | Persistance | `System.Text.Json`, écriture atomique (tmp + `File.Move` overwrite) | `%LOCALAPPDATA%\Wallflow\settings.json` |
-| Journalisation | `Log.cs` : fichier texte rotatif par jour (append verrouillé, ne jette jamais) | `%LOCALAPPDATA%\Wallflow\logs\wallflow-YYYYMMDD.log` |
+| Journalisation | `Log.cs` : fichier texte rotatif par jour (append verrouillé, ne jette jamais), purgé au-delà de 14 jours au démarrage (`PruneOldLogs`) | `%LOCALAPPDATA%\Wallflow\logs\wallflow-YYYYMMDD.log` |
 | Tests | xunit, mock manuel de `IPlayerManager` ; **parallélisation désactivée** (statiques d'isolation globales au process) ; isolation du réel via `TestIsolation` : `Settings.DirOverride` (settings.json), `AppService.SkipRunKey` (clé registre `Run`), `WallpaperCache.Disabled` (pas de spawn ffmpeg), `Log.Enabled`, `ActivityMonitor.Disabled` ; **garde structurelle** au chargement de l'assemblage de test (`TestAssemblyState` module initializer) — le vrai log/settings/clé Run ne sont jamais touchés, même si un test oublie `TestIsolation` | `tests/Wallflow.Tests/` |
 
 Formats acceptés (`AppService.SupportedExtensions`) : `.gif .webp .mp4 .webm .mkv .png .jpg .jpeg .bmp`
@@ -82,6 +82,7 @@ classDiagram
         RemoveWallpaper()
         RemoveFromRecents(path)
         SetAutoStart(bool)
+        SetAutoPauseEnabled(bool)  // recalcule autoPause depuis l'état brut du monitor, pas juste le réglage
         ResumeCapturedSlideshow()
         EnsureSlideshowStillPaused()
         static GridKey(recents, active)
@@ -89,7 +90,7 @@ classDiagram
     class PlayerManager {
         MpvPlayer[] players
         Settings settings
-        DispatcherTimer toutes les 5 s   // watchdog : hosts perdus → recréation
+        DispatcherTimer toutes les 30 s   // watchdog : hosts perdus (y compris _entries vidé) → recréation
     }
     class MpvPlayer {
         IntPtr parentHwnd
@@ -127,9 +128,10 @@ classDiagram
         event ShouldPauseChanged
         SetWinEventHook(EVENT_SYSTEM_FOREGROUND)  // callback → Poll immédiat
         SystemEvents.PowerModeChanged → Poll      // veille / reprise
-        DispatcherTimer toutes les 2 s            // filet de sécurité
+        SystemEvents.SessionSwitch → Poll         // verrou / déverrouillage de session
+        DispatcherTimer toutes les 10 s           // filet de sécurité
         PowerGetActiveOverlayScheme               // économie d'énergie
-        Dispose()                                 // unhook
+        static IsDesktopObscured(window, bounds, showCmd, className) bool  // décision pure, testée
     }
     class Settings {
         string lastWallpaper
@@ -145,10 +147,9 @@ classDiagram
     class Log {
         <<static>>
         bool Enabled
-        string? DirOverride
         Info(msg)
         Warn(msg)
-        Error(msg, ex)
+        PruneOldLogs(keepDays = 14)  // appelé une fois au démarrage (AppService ctor)
     }
     IPlayerManager <|.. PlayerManager
     AppService "1" --> "1" IPlayerManager : pilote
@@ -178,11 +179,19 @@ L'état de lecture est le produit de **deux drapeaux indépendants** (`manualPau
 la lecture ne tourne que si les deux sont levés. C'est le point de design le plus piégeux : la fin
 d'un jeu plein écran lève `autoPause` mais ne doit jamais lever une pause manuelle posée avant.
 
+`autoPause` se déclenche sur plein écran vrai, **fenêtre maximisée** (`ActivityMonitor.
+IsDesktopObscured`, qui remplace l'ancien `FullscreenAppActive` — une fenêtre maximisée s'arrête à
+la zone de travail, donc un test géométrique seul la ratait), **session verrouillée**
+(`SystemEvents.SessionSwitch`), batterie ou économie d'énergie. Le tout est débrayable via
+`Settings.AutoPauseEnabled` (`AppService.SetAutoPauseEnabled`) : le dernier état brut remonté par le
+monitor est gardé (`_lastMonitorShouldPause`) pour que (dés)activer le réglage recalcule
+immédiatement `autoPause`, sans attendre le prochain changement d'état du monitor.
+
 ```mermaid
 stateDiagram-v2
     [*] --> Playing : Apply(path) ou restauration au boot
-    Playing --> PausedAuto : ActivityMonitor détecte plein écran ou batterie
-    PausedAuto --> Playing : la condition disparaît (événement hook/power)
+    Playing --> PausedAuto : ActivityMonitor détecte plein écran, fenêtre maximisée, session verrouillée, batterie ou économie d'énergie (et AutoPauseEnabled)
+    PausedAuto --> Playing : la condition disparaît, ou AutoPauseEnabled désactivé pendant la pause
     Playing --> PausedManual : Utilisateur clique Pause
     PausedManual --> Playing : Utilisateur clique Reprendre
     PausedAuto --> PausedManual : Utilisateur clique Pause pendant une pause auto
@@ -225,7 +234,15 @@ l'original joue tel quel — le cache est une optimisation, jamais un point de d
 pas être écrasé par une conversion périmée). `WallpaperCache.PruneOrphans` supprime les `.mp4`
 dont la clé ne correspond à aucun récent actuel ; appelé après chaque mutation qui peut faire
 sortir un wallpaper des récents (éviction au-delà de la limite de 10, retrait manuel, purge des
-sources supprimées au démarrage) — le dossier de cache ne grossit pas indéfiniment.
+sources supprimées au démarrage) — le dossier de cache ne grossit pas indéfiniment. Le process
+ffmpeg est borné (`WaitForExit(120_000)` puis `Kill(entireProcessTree: true)` au dépassement — un
+ffmpeg parti en boucle sur un fichier corrompu ne survit plus à la fermeture de Wallflow) et son
+stderr (`-loglevel error`) est lu **avant** `WaitForExit` pour éviter un deadlock de pipe, puis
+loggé sur échec. `WallpaperCache.PruneStaleTmp()` complète `PruneOrphans` : tout `.tmp.mp4` présent
+**au démarrage** est forcément un déchet d'un kill précédent (aucune conversion ne peut être en
+cours à l'instant où le process vient de naître) — appelé une seule fois depuis le constructeur
+d'`AppService`, comme `Log.PruneOldLogs()` pour les logs quotidiens (jamais purgés jusqu'ici malgré
+la mention « rotatif »).
 
 La validation d'entrée (existence du fichier, extension dans la liste supportée) est la seule
 frontière de confiance du produit : tout le reste est local et mono-utilisateur.
@@ -374,8 +391,12 @@ place en gardant le contexte mpv et le host Win32 vivants (simple `Load()`), san
 garde `ScreenSig` ni par le teardown complet de `Resync()`. Un vrai changement d'écrans (nombre de
 `Entry`/HWND qui change) continue de passer par `Rebuild()` → `Resync()`. Les événements
 `SystemEvents` arrivent sur un thread de pool : `AppService` les marshale vers le `Dispatcher`
-(`OnUiThread`, no-op si aucune `Application`) avant de toucher aux players — pas de race sur le
-WorkerW entre un hook système et la boucle UI.
+(`OnUiThread`) avant de toucher aux players — pas de race sur le WorkerW entre un hook système et
+la boucle UI. `OnUiThread` est un no-op si aucune `Application` (tests) ou si le `Dispatcher` a
+réellement commencé son shutdown ; toute autre exception levée par l'action marshalée est **loggée**
+(`Log.Warn`), plus jamais avalée par un `catch (InvalidOperationException)` par type — c'était la
+cause racine n°1 du bureau noir définitif ci-dessous (`WallpaperHost.CreateHostFor` échoue avec
+cette exception après 3 tentatives, et elle disparaissait silencieusement avant ce fix).
 
 > ⚠️ **« Garder le host vivant » est une hypothèse, pas un fait** : après une veille prolongée,
 > Explorer peut avoir réémis le WorkerW, détruisant avec lui les fenêtres hôtes — process vivant,
@@ -383,10 +404,19 @@ WorkerW entre un hook système et la boucle UI.
 > `ResyncLight` (qui rechargeait dans des hosts morts) ni `Rebuild` (qui sort tôt, la config
 > d'écrans n'ayant pas bougé) ne rattrapaient ce cas. Deux protections depuis : un **guard** dans
 > `EnsurePlayers` — si `WallpaperHost.HostsAlive()` est faux, teardown puis recréation, ce qui
-> couvre d'un coup `Load`, `Resync`, `ResyncLight` et le watchdog — et un **`DispatcherTimer` 5 s**
-> dans `PlayerManager`, puisque aucun événement Windows ne signale une réémission du WorkerW (même
-> rôle que le filet 2 s d'`ActivityMonitor`). `HostsAlive` teste `IsWindow` **et** la filiation au
-> WorkerW *courant* : un handle simplement périmé reste souvent valide tout en n'étant plus composé.
+> couvre d'un coup `Load`, `Resync`, `ResyncLight` et le watchdog — et un **`DispatcherTimer` 30 s**
+> dans `PlayerManager` (5 s à l'origine, allongé une fois le rattrapage rendu fiable, voir ci-dessous),
+> puisque aucun événement Windows ne signale une réémission du WorkerW (même rôle que le filet 10 s
+> d'`ActivityMonitor`). `HostsAlive` teste `IsWindow` **et** la filiation au WorkerW *courant* : un
+> handle simplement périmé reste souvent valide tout en n'étant plus composé.
+>
+> **Le rattrapage lui-même avait un trou** (corrigé) : `CreateHostFor` peut lever
+> `InvalidOperationException` après ses 3 tentatives ; `EnsurePlayers` appelle alors `DisposePlayers()`
+> **avant** de propager, ce qui vide `_entries` — et l'ancienne garde du watchdog
+> (`_entries.Count > 0 && !HostsAlive()`) ne redéclenchait alors plus jamais, puisqu'un `_entries`
+> vide la court-circuitait. `EnsureHostsAlive` teste désormais `_entries.Count == 0 || !HostsAlive()`.
+> Combiné au fix `OnUiThread` ci-dessus (l'exception n'est plus avalée en silence), le bureau noir de
+> ce scénario n'est plus définitif.
 
 ## Intégration bureau (WorkerW)
 
@@ -438,6 +468,19 @@ chaque Resync/relance (fond blanc de plusieurs secondes à la reprise d'une vid�
 ~600-700ms subsistait après ce fix : la recompilation du pipeline de shaders `gpu-next` à chaque
 contexte mpv recréé (~400ms mesurés). `ResyncLight` (ci-dessus) l'évite sur le chemin resume en
 gardant le contexte vivant — fenêtre `loadfile`→première frame ramenée à ~290-337ms.
+
+> ⚠️ **Filet de dernier recours (`App.OnDispatcherUnhandledException`)** : si `libmpv-2.dll` est
+> absente (zip portable dézippé partiellement), le resolver de `MpvPlayer` renvoie `IntPtr.Zero` et
+> `mpv_create` lève `DllNotFoundException` — sans filet, le process meurt avant même que le tray
+> n'existe (pas de fenêtre, pas d'icône, pas une ligne de log). `App.xaml` câble
+> `DispatcherUnhandledException` : `Log.Warn` + `MessageBox` + `e.Handled = true`, l'app continue de
+> tourner. Même filet pour un clic dans la grille qui lève une exception (`MainWindow.TryApply` ne
+> gérait que le retour `false` d'`Apply`, pas une exception). La restauration du dernier wallpaper au
+> démarrage (`AppService` ctor) a son propre `try/catch` en plus : un host introuvable
+> (`InvalidOperationException`, voir la note sur `EnsureHostsAlive` plus haut) n'y empêche pas le
+> reste du démarrage (tray, fenêtre). `Settings.Save()` a le même traitement (`try/catch` +
+> `Log.Warn`) que `Load()` : disque plein, dossier en lecture seule ou antivirus verrouillant le
+> `.tmp` ne doivent pas faire remonter une `IOException` jusqu'à un Click handler.
 
 ## Anti-flicker : coupure du diaporama Windows natif
 
@@ -522,19 +565,31 @@ Deux couches, séparation nette :
 
 | Tâche | Déclencheur | Planning | Effet |
 |-------|-------------|----------|-------|
-| Détection plein écran | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` (callback → `Poll()` immédiat) | immédiat | `GetForegroundWindow` + comparaison de ses bounds à ceux du monitor → `autoPause` |
+| Détection plein écran / fenêtre maximisée | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` (callback → `Poll()` immédiat) | immédiat | `GetForegroundWindow` + `GetWindowRect`/`GetWindowPlacement` → `ActivityMonitor.IsDesktopObscured` (décision pure, testée) → `autoPause` |
+| Détection verrou de session | `SystemEvents.SessionSwitch` (`SessionLock`/`SessionUnlock`) | immédiat | `_sessionLocked` → `autoPause` |
 | Détection batterie | `SystemEvents.PowerModeChanged` | immédiat | `PowerLineStatus` → `autoPause` |
-| Économie d'énergie | idem + `Poll()` périodique | immédiat / 2 s | `PowerGetActiveOverlayScheme` == `GUID_BATTERY_SAVER_OVERLAY_SCHEME` → `autoPause` |
-| Filet de sécurité | `DispatcherTimer` dans `ActivityMonitor` | toutes les 2 s | re-`Poll()` (le hook foreground ne couvre pas les changements de fenêtre au sein du même process) |
+| Économie d'énergie | idem + `Poll()` périodique | immédiat / 10 s | `PowerGetActiveOverlayScheme` == `GUID_BATTERY_SAVER_OVERLAY_SCHEME` → `autoPause` |
+| Filet de sécurité | `DispatcherTimer` dans `ActivityMonitor` | toutes les 10 s (2 s à l'origine) | re-`Poll()` (le hook foreground ne couvre pas les changements de fenêtre au sein du même process) |
 
-Déclenchement **événementiel** (hook WinEvent + notifications de power), le timer 2 s ne sert plus
-que de filet — le premier `Poll` est aussi déclenché par le callback du hook. Hook posé via
-`SetWinEventHook(WINEVENT_OUTOFCONTEXT)` (callback sur le thread UI du Dispatcher, pas de race sur
-`GetForegroundWindow`) ; échec du hook → simple warn (best-effort, le timer prend le relais) ;
-`Dispose()` décroche le hook. Le contrôle d'économie d'énergie (`PowerGetActiveOverlayScheme`,
-best-effort) est distinct du `PowerLineStatus` : sur un PC **branché** en mode Économie d'énergie,
-le wallpaper doit aussi se mettre en pause. `Poll` est **blindé** (try/catch) : il est appelé depuis
-des callbacks système où une exception est fatale — un échec de détection ne doit jamais tuer l'app.
+Déclenchement **événementiel** (hook WinEvent + notifications de power/session), le timer 10 s ne
+sert plus que de filet — le premier `Poll` est aussi déclenché par le callback du hook. Hook posé
+via `SetWinEventHook(WINEVENT_OUTOFCONTEXT)` (callback sur le thread UI du Dispatcher, pas de race
+sur `GetForegroundWindow`) ; échec du hook → simple warn (best-effort, le timer prend le relais).
+Le contrôle d'économie d'énergie (`PowerGetActiveOverlayScheme`, best-effort) est distinct du
+`PowerLineStatus` : sur un PC **branché** en mode Économie d'énergie, le wallpaper doit aussi se
+mettre en pause. `Poll` est **blindé** (try/catch) : il est appelé depuis des callbacks système où
+une exception est fatale — un échec de détection ne doit jamais tuer l'app.
+
+`IsDesktopObscured(window, bounds, showCmd, className)` est extraite en fonction **pure**
+(testée par une matrice plein écran vrai / fenêtre maximisée / fenêtrée / `WorkerW` / `Shell_TrayWnd`
+dans `ActivityMonitorTests`) : vraie sur plein écran géométrique (`window == bounds`) **ou**
+`showCmd == SW_SHOWMAXIMIZED` (`GetWindowPlacement`) — une fenêtre maximisée s'arrête à la zone de
+travail (barre des tâches visible), donc le seul test géométrique la ratait avant ce fix. Le
+garde-fou shell (`Progman`/`WorkerW`/`Shell_TrayWnd`, ne jamais se mettre en pause à cause de
+soi-même ou du bureau) reste un test préalable inchangé. `ActivityMonitor` n'a plus de `Dispose()` :
+`UnhookWinEvent` n'avait aucun appelant (process lifetime), et le champ a été retiré avec —
+`AppService` garde désormais `ActivityMonitor` dans un champ (`_monitor`, pas une variable locale de
+constructeur) pour que rien d'autre ne racine le délégué WinEvent passé à `SetWinEventHook`.
 
 > ⚠️ `PowerGetActiveOverlayScheme` n'existe que sur **Windows 11** (build ≥ 22000). Sur **Windows 10**
 > il lève `EntryPointNotFoundException` (crash réel 2026-08-03, `0xe0434352`) : détecté une fois puis

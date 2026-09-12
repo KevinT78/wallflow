@@ -9,8 +9,8 @@ Ce fichier est un glossaire — le vocabulaire canonique du domaine, rien d'autr
 > **Vue produit** : [docs/VUE-PRODUIT.md](./docs/VUE-PRODUIT.md) · **Architecture technique** :
 > [docs/ARCHITECTURE-TECHNIQUE.md](./docs/ARCHITECTURE-TECHNIQUE.md) · **Décisions produit** :
 > [DESIGN.md](./DESIGN.md).
-> _Généré au commit `afdfd3e` (2026-08-20)._
-<!-- doc-provenance: commit=afdfd3e generated=2026-08-20 -->
+> _Généré au commit `e5a5e92` (2026-09-13)._
+<!-- doc-provenance: commit=e5a5e92 generated=2026-09-13 -->
 
 ## Langage
 

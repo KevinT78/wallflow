@@ -70,7 +70,8 @@ vérification technique (commande PowerShell à coller).
 
 **Limite connue** : la détection d'économie d'énergie (`PowerGetActiveOverlayScheme`) n'existe que
 sur **Windows 11**. Sur Windows 10 elle est neutralisée (détectée une fois absente puis court-circuitée,
-voir log `WARN … ActivityMonitor.Poll`) : seules la batterie et le plein écran déclenchent la pause auto.
+voir log `WARN … ActivityMonitor.Poll`) : seules la batterie, le plein écran/fenêtre maximisée et le
+verrou de session déclenchent la pause auto.
 
 ---
 
@@ -88,9 +89,39 @@ voir log `WARN … ActivityMonitor.Poll`) : seules la batterie et le plein écra
 - Reprise immédiate au retour.
 
 **Précisions** :
-- Une fenêtre simplement **maximisée** ne doit **pas** déclencher la pause (bounds ≠ moniteur entier).
+- **Écart depuis la passe pause-auto (2026-09-13)** : une fenêtre **maximisée** déclenche
+  désormais aussi la pause (avant : seul le vrai plein écran, bounds == moniteur entier, faisait foi
+  — une maximisée s'arrête à la zone de travail et était donc ratée). Voir test 3bis ci-dessous.
 - Ce test valide aussi la marche du hook : en cas d'échec du hook (log `WARN … SetWinEventHook`),
-  le comportement revient au poll 2 s (pause en ≤ 2 s) — à distinguer du résultat ci-dessus.
+  le comportement revient au poll 10 s (pause en ≤ 10 s, 2 s à l'origine) — à distinguer du résultat
+  ci-dessus.
+
+---
+
+## 3bis. Fenêtre maximisée / verrou de session / toggle pause auto (nouveau, 2026-09-13)
+
+**Objectif** : la pause auto couvre désormais aussi la fenêtre maximisée et le verrou de session, et
+se désactive entièrement depuis un toggle Réglages.
+
+**Étapes** :
+1. Appliquer une vidéo animée (mouvement visible).
+2. Maximiser une fenêtre quelconque (navigateur, Explorateur) sur l'écran où joue le wallpaper.
+3. La restaurer en fenêtré (pas maximisée).
+4. Réduire toutes les fenêtres (bureau nu).
+5. `Win+L` pour verrouiller la session ; attendre quelques secondes ; déverrouiller.
+6. Clic **Réglages** → décocher « Pause auto (plein écran / fenêtre maximisée / verrou) ».
+7. Répéter les étapes 2 et 5 avec le toggle décoché.
+
+**Résultat attendu** :
+- Étape 2 : le wallpaper se met en pause.
+- Étape 3 : il reprend.
+- Étape 4 (bureau nu, aucune fenêtre au premier plan hors `Progman`/`WorkerW`/`Shell_TrayWnd`) :
+  **pas** de pause déclenchée par lui-même.
+- Étape 5 : pause pendant le verrou, reprise immédiate au déverrouillage.
+- Étape 7 : ni la fenêtre maximisée ni le verrou de session ne mettent en pause, toggle décoché.
+
+**Vérification technique** : `%LOCALAPPDATA%\Wallflow\settings.json` → `"AutoPauseEnabled"` reflète
+l'état du toggle après l'étape 6.
 
 ---
 
