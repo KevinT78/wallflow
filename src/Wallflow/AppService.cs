@@ -300,7 +300,10 @@ public sealed class AppService
             else
                 key.DeleteValue("Wallflow", throwOnMissingValue: false);
         }
-        WriteWakeTask(exe);
+        // Hors du chemin de démarrage : spawn + WaitForExit d'un process schtasks.exe (mesuré
+        // ~100ms à ~1s selon l'état du système) ne doit pas retarder le premier rendu. Best-effort
+        // déjà tolérant à l'échec (try/catch interne) — rien n'exige que ce soit synchrone.
+        Task.Run(() => WriteWakeTask(exe));
     }
 
     /// <summary>Construit la commande schtasks (create/delete) pour la tâche de relance au réveil.
