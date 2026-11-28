@@ -39,6 +39,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _service.StateChanged += () => Dispatcher.Invoke(RefreshUi);
         // L'erreur de lecture arrive sur la thread d'événements mpv → marshaling vers le thread UI.
         _service.PlaybackError += message => Dispatcher.BeginInvoke(() => ShowError(message));
+        _service.SettingsSaveFailed += () => Dispatcher.BeginInvoke(() => ShowError(
+            "Ce réglage sera perdu au prochain démarrage (settings.json inaccessible, voir le journal).",
+            "Réglage non enregistré"));
         RefreshUi();
     }
 
@@ -189,7 +192,13 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     private static void OpenLocation(string path)
     {
         if (File.Exists(path))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+            // Chemin absolu : « explorer.exe » seul serait d'abord cherché dans le dossier de l'exe
+            // (docs/securite-a-implementer.md §2). Chaîne et pas ArgumentList, par exception : explorer
+            // ne comprend pas "/select,C:\a b\c" (ouvre Documents, vérifié le 2026-11-28) et exige
+            // /select,"chemin". Sans risque d'injection : Windows interdit " dans un nom de fichier.
+            Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                $"/select,\"{path}\""));
     }
 
     private void TryApply(string path)
@@ -198,11 +207,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             ShowError("Format non supporté ou fichier introuvable");
     }
 
-    private void ShowError(string message)
+    private void ShowError(string message, string title = "Impossible d'appliquer")
     {
         new Snackbar(SnackbarHost)
         {
-            Title = "Impossible d'appliquer",
+            Title = title,
             Content = message,
             Appearance = ControlAppearance.Danger,
             Timeout = TimeSpan.FromSeconds(4),

@@ -494,7 +494,7 @@ public class AppServiceTests
     [Fact]
     public void BuildWakeTaskArgs_Enabled_CreatesTaskOnResumeFromHibernation()
     {
-        var args = AppService.BuildWakeTaskArgs(@"C:\Wallflow\wallflow.exe", enabled: true);
+        var args = string.Join(" ", AppService.BuildWakeTaskArgs(@"C:\Wallflow\wallflow.exe", enabled: true));
 
         Assert.Contains("/create", args);
         Assert.Contains("Wallflow_WakeRelaunch", args);
@@ -509,9 +509,80 @@ public class AppServiceTests
     }
 
     [Fact]
+    public void BuildWakeTaskArgs_Enabled_QuotesExeInsideTaskCommand()
+    {
+        // Un chemin avec espaces doit rester un seul programme dans la commande enregistrée.
+        var args = AppService.BuildWakeTaskArgs(@"C:\Program Files\Wallflow\wallflow.exe", enabled: true);
+
+        var tr = args[Array.IndexOf(args, "/tr") + 1];
+        Assert.Equal("\"C:\\Program Files\\Wallflow\\wallflow.exe\" --tray --wake-relaunch", tr);
+    }
+
+    [Fact]
+    public void SettingsSaveFailed_RaisedWhenSettingsCannotBeWritten()
+    {
+        using var iso = new TestIsolation();
+        var svc = new AppService(new FakePlayerManager());
+        var raised = 0;
+        svc.SettingsSaveFailed += () => raised++;
+        // Un fichier à la place du dossier : Directory.CreateDirectory échoue, comme un disque inaccessible.
+        Directory.CreateDirectory(Path.GetDirectoryName(Settings.DirOverride!)!);
+        File.WriteAllBytes(Settings.DirOverride!, []);
+        try
+        {
+            svc.SetAutoStart(false);
+
+            Assert.Equal(1, raised);
+        }
+        finally { File.Delete(Settings.DirOverride!); }
+    }
+
+    [Theory]
+    [InlineData("Apply")]
+    [InlineData("RemoveWallpaper")]
+    [InlineData("RemoveFromRecents")]
+    [InlineData("SetAutoPauseEnabled")]
+    [InlineData("ApplyPlaybackSettings")]
+    public void SettingsSaveFailed_RaisedByEveryUserActionThatSaves(string action)
+    {
+        using var iso = new TestIsolation();
+        var media = iso.CreateTempMedia(".mp4");
+        var svc = new AppService(new FakePlayerManager());
+        var raised = 0;
+        svc.SettingsSaveFailed += () => raised++;
+        // Un dossier à la place de settings.json : le remplacement final de l'écriture atomique échoue.
+        Directory.CreateDirectory(Path.Combine(Settings.DirOverride!, "settings.json"));
+
+        switch (action)
+        {
+            case "Apply": svc.Apply(media); break;
+            case "RemoveWallpaper": svc.RemoveWallpaper(); break;
+            case "RemoveFromRecents": svc.RemoveFromRecents(media); break;
+            case "SetAutoPauseEnabled": svc.SetAutoPauseEnabled(false); break;
+            case "ApplyPlaybackSettings": svc.ApplyPlaybackSettings(); break;
+        }
+
+        Assert.Equal(1, raised);
+    }
+
+    [Fact]
+    public void SettingsSaveFailed_NotRaisedWhenSaveSucceeds()
+    {
+        using var iso = new TestIsolation();
+        var svc = new AppService(new FakePlayerManager());
+        var raised = 0;
+        svc.SettingsSaveFailed += () => raised++;
+
+        svc.SetAutoStart(false);
+
+        Assert.Equal(0, raised);
+        Assert.False(Settings.Load().AutoStart);
+    }
+
+    [Fact]
     public void BuildWakeTaskArgs_Disabled_DeletesTask()
     {
-        var args = AppService.BuildWakeTaskArgs(@"C:\Wallflow\wallflow.exe", enabled: false);
+        var args = string.Join(" ", AppService.BuildWakeTaskArgs(@"C:\Wallflow\wallflow.exe", enabled: false));
 
         Assert.Contains("/delete", args);
         Assert.Contains("Wallflow_WakeRelaunch", args);

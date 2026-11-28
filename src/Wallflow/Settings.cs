@@ -47,7 +47,9 @@ public class Settings
         return new Settings();
     }
 
-    public void Save()
+    /// <summary>Écrit settings.json. Faux si l'écriture a échoué (déjà journalisé) : l'appelant
+    /// prévient l'utilisateur, le réglage sera perdu au prochain démarrage.</summary>
+    public bool Save()
     {
         try
         {
@@ -68,10 +70,15 @@ public class Settings
                 fs.Flush(true);
             }
             File.Move(tmp, FilePath, overwrite: true);
+            return true;
         }
         // Disque plein / dossier en lecture seule / antivirus verrouillant le .tmp : mêmes symptômes
         // qu'un Load corrompu (voir ci-dessus), best-effort plutôt que de faire remonter l'IOException
         // jusqu'à un Click handler.
-        catch (Exception ex) { Log.Warn($"settings.json illisible/inscriptible, réglage non persisté ({ex.Message})"); }
+        catch (Exception ex)
+        {
+            Log.Warn($"settings.json illisible/inscriptible, réglage non persisté ({ex.Message})");
+            return false;
+        }
     }
 }
