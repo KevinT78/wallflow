@@ -29,6 +29,10 @@ public sealed class AppService
     /// le marshale vers le thread UI — ici l'événement arrive sur la thread d'événements mpv.</summary>
     public event Action<string>? PlaybackError;
 
+    /// <summary>L'écriture de settings.json a échoué : le dernier réglage sera perdu au prochain
+    /// démarrage. Émis sur le thread de l'appelant (le thread UI pour toutes les actions actuelles).</summary>
+    public event Action? SettingsSaveFailed;
+
     private readonly IPlayerManager _players;
     private readonly ActivityMonitor _monitor;
     private bool _manualPause;
@@ -162,7 +166,7 @@ public sealed class AppService
         Settings.Recents.Insert(0, path);
         if (Settings.Recents.Count > 10)
             Settings.Recents.RemoveRange(10, Settings.Recents.Count - 10);
-        Settings.Save();
+        SaveSettings();
         WallpaperCache.PruneOrphans(Settings.Recents);
         _wallpaperActive = true;
         StateChanged?.Invoke();
@@ -180,7 +184,7 @@ public sealed class AppService
         Settings.LastWallpaper = null;
         _wallpaperActive = false;
         _players.Clear();
-        Settings.Save();
+        SaveSettings();
         StateChanged?.Invoke();
     }
 
@@ -210,14 +214,14 @@ public sealed class AppService
         if (Settings.SlideshowSnapshot is not { } snap) return;
         _players.ResumeSlideshow(snap);
         Settings.SlideshowSnapshot = null;
-        Settings.Save();
+        SaveSettings();
     }
 
     /// <summary>« Retirer des récents » : ôte l'entrée persistée et notifie ; ne touche ni les players ni le wallpaper courant (même si c'est l'actif).</summary>
     public void RemoveFromRecents(string path)
     {
         Settings.Recents.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        Settings.Save();
+        SaveSettings();
         WallpaperCache.PruneOrphans(Settings.Recents);
         StateChanged?.Invoke();
     }
@@ -225,7 +229,7 @@ public sealed class AppService
     public void SetAutoStart(bool enabled)
     {
         Settings.AutoStart = enabled;
-        Settings.Save();
+        SaveSettings();
         WriteRunKey();
         StateChanged?.Invoke();
     }
@@ -236,7 +240,7 @@ public sealed class AppService
     public void SetAutoPauseEnabled(bool enabled)
     {
         Settings.AutoPauseEnabled = enabled;
-        Settings.Save();
+        SaveSettings();
         _autoPause = _lastMonitorShouldPause && enabled;
         ApplyPauseState();
         StateChanged?.Invoke();
@@ -257,9 +261,14 @@ public sealed class AppService
 
     public void ApplyPlaybackSettings(bool save = true)
     {
-        if (save) Settings.Save();
+        if (save) SaveSettings();
         _players.ApplySettings(Settings);
         StateChanged?.Invoke();
+    }
+
+    private void SaveSettings()
+    {
+        if (!Settings.Save()) SettingsSaveFailed?.Invoke();
     }
 
     private void ApplyPauseState()
@@ -310,13 +319,14 @@ public sealed class AppService
     /// La clé Run ne se rejoue qu'à l'ouverture de session : si Windows a tué le process pendant une
     /// veille prolongée, rien ne le relance sans ce déclencheur — d'où l'event Power-Troubleshooter
     /// EventID 1 (sortie de veille/veille prolongée), au lieu du seul /sc onlogon.</summary>
-    public static string BuildWakeTaskArgs(string exePath, bool enabled) =>
+    public static string[] BuildWakeTaskArgs(string exePath, bool enabled) =>
         enabled
             // --wake-relaunch (voir App.OnStartup) : si une instance tourne déjà, sortir sans
             // réveiller la fenêtre — sinon chaque sortie de veille rouvrirait l'UI sans raison.
-            ? $"/create /tn {WakeTaskName} /tr \"\\\"{exePath}\\\" --tray --wake-relaunch\" /sc onevent /ec System " +
-              "/mo \"*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]\" /f"
-            : $"/delete /tn {WakeTaskName} /f";
+            // Les guillemets autour de l'exe font partie de la commande enregistrée (chemin avec espaces).
+            ? ["/create", "/tn", WakeTaskName, "/tr", $"\"{exePath}\" --tray --wake-relaunch", "/sc", "onevent", "/ec", "System",
+               "/mo", "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]", "/f"]
+            : ["/delete", "/tn", WakeTaskName, "/f"];
 
     /// <summary>Enregistre/retire la tâche planifiée. Best-effort : schtasks absent ou en échec ne
     /// doit pas empêcher le démarrage de l'app (même logique de tolérance que ActivityMonitor.Poll).</summary>
@@ -325,7 +335,9 @@ public sealed class AppService
         var enabled = Settings.AutoStart && exe is not null;
         try
         {
-            var psi = new ProcessStartInfo("schtasks", BuildWakeTaskArgs(exe ?? "", enabled))
+            // Chemin absolu : « schtasks » seul serait d'abord cherché dans le dossier de l'exe.
+            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
+                BuildWakeTaskArgs(exe ?? "", enabled))
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,

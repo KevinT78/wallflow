@@ -67,4 +67,65 @@ public class WallpaperCacheTests
 
         Assert.False(File.Exists(staleCache));
     }
+
+    [Fact]
+    public void FindFfmpegIn_IgnoresFfmpegFromPath()
+    {
+        // Un ffmpeg.exe déposé dans un dossier du PATH serait lancé à chaque conversion de GIF :
+        // seul celui livré à côté de l'exe compte (docs/securite-a-implementer.md §2).
+        var appDir = Path.Combine(Path.GetTempPath(), "WallflowTests_App_" + Guid.NewGuid());
+        var planted = Path.Combine(Path.GetTempPath(), "WallflowTests_Path_" + Guid.NewGuid());
+        Directory.CreateDirectory(appDir);
+        Directory.CreateDirectory(planted);
+        File.WriteAllBytes(Path.Combine(planted, "ffmpeg.exe"), []);
+        var prevPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", planted + ";" + prevPath);
+
+            Assert.Null(WallpaperCache.FindFfmpegIn(appDir));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", prevPath);
+            Directory.Delete(appDir, true);
+            Directory.Delete(planted, true);
+        }
+    }
+
+    [Fact]
+    public void ConvertAsync_ConvertsGifInFolderWithSpaces()
+    {
+        // Vraie conversion : prouve que les arguments passés un par un à ffmpeg restent valides
+        // avec un chemin à espaces et apostrophe.
+        // simplification volontaire : sans lib/ffmpeg.exe (binaire hors dépôt), le test ne vérifie
+        // rien, à revoir si les tests tournent un jour en CI sans les binaires.
+        if (WallpaperCache.FindFfmpegIn(AppContext.BaseDirectory) is null) return;
+        using var iso = new TestIsolation();
+        WallpaperCache.Disabled = false;
+        var dir = Path.Combine(Settings.DirOverride!, "dossier avec espaces");
+        Directory.CreateDirectory(dir);
+        var gif = Path.Combine(dir, "mon fond d'écran.gif");
+        using (var bmp = new System.Drawing.Bitmap(4, 4))
+            bmp.Save(gif, System.Drawing.Imaging.ImageFormat.Gif);
+        string? converted = null;
+        using var done = new ManualResetEventSlim();
+
+        WallpaperCache.ConvertAsync(gif, p => { converted = p; done.Set(); });
+
+        Assert.True(done.Wait(TimeSpan.FromSeconds(60)), "conversion non terminée en 60 s");
+        Assert.Equal(WallpaperCache.CachePathFor(gif), converted);
+        Assert.True(new FileInfo(converted!).Length > 0);
+    }
+
+    [Fact]
+    public void FindFfmpegIn_ReturnsFfmpegNextToExe()
+    {
+        var appDir = Path.Combine(Path.GetTempPath(), "WallflowTests_App_" + Guid.NewGuid());
+        Directory.CreateDirectory(appDir);
+        var local = Path.Combine(appDir, "ffmpeg.exe");
+        File.WriteAllBytes(local, []);
+        try { Assert.Equal(local, WallpaperCache.FindFfmpegIn(appDir)); }
+        finally { Directory.Delete(appDir, true); }
+    }
 }

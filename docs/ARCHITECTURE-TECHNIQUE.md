@@ -480,7 +480,10 @@ gardant le contexte vivant — fenêtre `loadfile`→première frame ramenée à
 > (`InvalidOperationException`, voir la note sur `EnsureHostsAlive` plus haut) n'y empêche pas le
 > reste du démarrage (tray, fenêtre). `Settings.Save()` a le même traitement (`try/catch` +
 > `Log.Warn`) que `Load()` : disque plein, dossier en lecture seule ou antivirus verrouillant le
-> `.tmp` ne doivent pas faire remonter une `IOException` jusqu'à un Click handler.
+> `.tmp` ne doivent pas faire remonter une `IOException` jusqu'à un Click handler. `Save()` renvoie
+> `false` dans ce cas ; `AppService` lève alors `SettingsSaveFailed`, que `MainWindow` affiche en
+> Snackbar « Réglage non enregistré » (un échec pendant le démarrage, avant l'ouverture de la
+> fenêtre, reste dans le seul journal).
 
 ## Anti-flicker : coupure du diaporama Windows natif
 

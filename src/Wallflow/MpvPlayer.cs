@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Wallflow;
@@ -14,14 +15,20 @@ public sealed class MpvPlayer : IDisposable
     static MpvPlayer()
     {
         // Le nom de la DLL varie selon les builds : libmpv-2.dll (shinchiro récents) ou mpv-2.dll.
-        NativeLibrary.SetDllImportResolver(typeof(MpvPlayer).Assembly, (name, assembly, path) =>
-        {
-            if (name != Lib) return IntPtr.Zero;
-            foreach (var candidate in new[] { "libmpv-2.dll", "mpv-2.dll" })
-                if (NativeLibrary.TryLoad(candidate, assembly, path, out var handle))
-                    return handle;
-            return IntPtr.Zero;
-        });
+        NativeLibrary.SetDllImportResolver(typeof(MpvPlayer).Assembly, (name, _, _) =>
+            name == Lib ? LoadLibmpvFrom(AppContext.BaseDirectory) : IntPtr.Zero);
+    }
+
+    /// <summary>Charge libmpv depuis ce dossier seulement (celui de l'exe en production) ; lève
+    /// DllNotFoundException sinon. Lever plutôt que renvoyer IntPtr.Zero : un Zero relance la recherche
+    /// par défaut de .NET (dossier courant, PATH), où un tiers peut déposer une DLL piégée
+    /// (docs/securite-a-implementer.md §2). Public pour les tests.</summary>
+    public static IntPtr LoadLibmpvFrom(string appDir)
+    {
+        foreach (var candidate in new[] { "libmpv-2.dll", "mpv-2.dll" })
+            if (NativeLibrary.TryLoad(Path.Combine(appDir, candidate), out var handle))
+                return handle;
+        throw new DllNotFoundException($"libmpv introuvable dans {appDir} (libmpv-2.dll ou mpv-2.dll)");
     }
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]

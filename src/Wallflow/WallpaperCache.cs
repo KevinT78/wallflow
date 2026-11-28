@@ -9,7 +9,7 @@ namespace Wallflow;
 /// Conversion unique GIF/webp → mp4 H.264 en cache (%LOCALAPPDATA%\Wallflow\cache) : le décodage
 /// GIF/webp de mpv est 100 % CPU (~27 % mesuré sur la machine de référence), le mp4 converti
 /// profite du décodage matériel (~7 %). Les récents et settings gardent le chemin d'origine ;
-/// seul le player reçoit le chemin converti. Sans ffmpeg.exe (à côté de l'exe ou dans le PATH),
+/// seul le player reçoit le chemin converti. Sans ffmpeg.exe à côté de l'exe (jamais cherché dans le PATH),
 /// ou si la conversion échoue : l'original joue tel quel — le cache est une optimisation, jamais
 /// un point de défaillance. Réconciliation (<see cref="PruneOrphans"/>) après chaque mutation des
 /// récents : le dossier de cache ne grossit pas indéfiniment.
@@ -56,10 +56,15 @@ public static class WallpaperCache
                 // yuv420p + dimensions paires : exigences de compatibilité des décodeurs matériels.
                 var psi = new ProcessStartInfo
                 {
-                    FileName = FindFfmpeg() ?? throw new FileNotFoundException("ffmpeg introuvable"),
-                    Arguments = $"-y -loglevel error -i \"{path}\" -pix_fmt yuv420p " +
-                                "-vf \"scale=trunc(iw/2)*2:trunc(ih/2)*2\" " +
-                                $"-c:v libx264 -preset veryfast -crf 20 -movflags +faststart -an \"{tmp}\"",
+                    FileName = FindFfmpegIn(AppContext.BaseDirectory) ?? throw new FileNotFoundException("ffmpeg introuvable"),
+                    // ArgumentList, pas une chaîne : chaque argument est échappé par .NET, aucun
+                    // chemin ne peut casser la ligne de commande (docs/securite-a-implementer.md §3).
+                    ArgumentList =
+                    {
+                        "-y", "-loglevel", "error", "-i", path, "-pix_fmt", "yuv420p",
+                        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-movflags", "+faststart", "-an", tmp,
+                    },
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     RedirectStandardError = true,
@@ -145,14 +150,12 @@ public static class WallpaperCache
         return Path.Combine(CacheDir, hash + ".mp4");
     }
 
-    private static string? FindFfmpeg()
+    /// <summary>ffmpeg.exe du dossier donné (celui de l'exe en production), ou null. Public pour les tests.</summary>
+    public static string? FindFfmpegIn(string appDir)
     {
-        var local = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
-        if (File.Exists(local)) return local;
-        // Sinon le PATH : Process.Start résout "ffmpeg" tout seul, mais on veut échouer proprement ici.
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
-            if (!string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir.Trim(), "ffmpeg.exe")))
-                return Path.Combine(dir.Trim(), "ffmpeg.exe");
-        return null;
+        var local = Path.Combine(appDir, "ffmpeg.exe");
+        // Jamais le PATH : un ffmpeg.exe déposé dans un de ses dossiers serait lancé à chaque
+        // conversion (docs/securite-a-implementer.md §2). Sans ffmpeg livré, l'original joue.
+        return File.Exists(local) ? local : null;
     }
 }

@@ -343,8 +343,8 @@ collect_binary "libmpv-2.dll" "$LIB_DIR/libmpv-2.dll" || true
 # ── 3 ─────────────────────────────────────────────────────────────────────
 stage "ffmpeg.exe" 2
 say "ffmpeg ≥ 7.1 requis : c'est la version qui décode le WebP animé."
-note "Un ffmpeg déjà présent dans le PATH suffit à l'app (WallpaperCache le"
-note "cherche aussi là), mais le poser dans lib/ garantit la bonne version."
+note "Obligatoire dans lib/ : l'app ne prend ffmpeg qu'à côté de son exe, jamais"
+note "dans le PATH (sécurité). Sans lui, GIF et WebP jouent sans conversion."
 open_url "https://github.com/BtbN/FFmpeg-Builds/releases/latest"
 step "Dans les Assets, prends une build win64 numérotée en ≥ 7.1, p. ex."
 note "    ffmpeg-n8.1-latest-win64-gpl-8.1.zip"
