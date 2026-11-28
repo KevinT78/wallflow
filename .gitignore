@@ -508,3 +508,9 @@ docs/research/
 
 # instructions projet locales, jamais committées
 CLAUDE.md
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+# Vidéos de présentation (explainer, manga) : rendus lourds, hors dépôt
+/videos/
