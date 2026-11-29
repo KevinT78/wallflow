@@ -9,7 +9,9 @@
                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                      xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
 
-    <FontFamily x:Key="VermillonTitleFont">./Fonts/#Shippori Mincho</FontFamily>
+    <!-- URI pack absolue : un chemin relatif se résoudrait depuis Resources/ (dossier de ce fichier),
+         police introuvable et repli silencieux sur la police système. -->
+    <FontFamily x:Key="VermillonTitleFont">pack://application:,,,/wallflow;component/Fonts/#Shippori Mincho</FontFamily>
 
     <Color x:Key="VermillonCreme">#F4F2F0</Color>
     <Color x:Key="VermillonEncre">#0E0D12</Color>
