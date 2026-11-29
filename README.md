@@ -15,7 +15,7 @@ Deux binaires natifs sont **exclus du dépôt** (trop lourds pour git) et doiven
 | Fichier | Rôle | Où le prendre |
 |---------|------|---------------|
 | `lib/libmpv-2.dll` | lecteur qui rend le wallpaper | [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake/releases/latest) — asset `mpv-dev-x86_64-*.7z` |
-| `lib/ffmpeg.exe` | conversion GIF/WebP animé → mp4 du cache | [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/latest) — asset `ffmpeg-n*-win64-gpl-*.zip`, **≥ 7.1** |
+| `lib/ffmpeg.exe` | conversion GIF/WebP animé → mp4 du cache | build minimal (5,6 Mo) : `tools/build-ffmpeg-min.sh` puis `tools/verify-ffmpeg-min.sh` (en-têtes des scripts) ; à défaut [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/latest) — asset `ffmpeg-n*-win64-gpl-*.zip` (145 Mo), version de master récente (WebP animé absent des releases ≤ 8.1) |
 
 Un wizard interactif fait la procédure avec toi — il ouvre les pages de téléchargement, dit quel
 fichier prendre, copie les binaires dans `lib/` et contrôle la version de ffmpeg :
