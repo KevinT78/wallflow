@@ -514,5 +514,13 @@ CLAUDE.md
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 
+# Vérification formelle (modèle TLA+, outil TLC et sorties) : gardée sur ce poste, hors dépôt
+/formal/
+
+# Caches et config d'outillage local (profilage, graft), jamais committés
+.fast/
+/.ignore
+/.mcp.json
+
 # Vidéos de présentation (explainer, manga) : rendus lourds, hors dépôt
 /videos/
