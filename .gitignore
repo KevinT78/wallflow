@@ -496,6 +496,8 @@ tools/*
 !tools/baseline-results-juillet-2026.csv
 !tools/package.ps1
 !tools/setup-binaries.sh
+!tools/build-ffmpeg-min.sh
+!tools/verify-ffmpeg-min.sh
 !tools/bench-media/
 !tools/bench-media/*
 .claude

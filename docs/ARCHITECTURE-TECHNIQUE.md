@@ -11,7 +11,7 @@
 
 | Couche | Technologie | Emplacement |
 |--------|-------------|-------------|
-| Application | C# / .NET 8 WPF, TFM `net8.0-windows10.0.19041.0` (min. 17763), x64 | `src/Wallflow/` |
+| Application | C# / .NET 8 WPF, TFM `net8.0-windows` (sans SDK WinRT, aucune API WinRT appelée), x64 | `src/Wallflow/` |
 | Lecture média | libmpv (`libmpv-2.dll`, build shinchiro, dans `lib/` hors git), embedding `wid` | `MpvPlayer.cs` |
 | Intégration bureau | WinAPI via P/Invoke (WorkerW, foreground, power) | `WallpaperHost.cs`, `ActivityMonitor.cs` |
 | UI tray | H.NotifyIcon.Wpf 2.3.0 : icône de marque + badge lecture/pause dessinés en mémoire (GDI+, palette Vermillon), tooltip = wallpaper actif, thème natif Fluent/Dark intouché, efficiency mode off | `App.xaml.cs` (`BuildTray`, `BuildBrandBitmap`, `BuildStateIcon`) |
@@ -46,6 +46,9 @@ opaque crème), coins carrés forcés par un `Style` `CornerRadius="0"` sur `ui:
 `MainWindow.Resources`), ombres portées dures via un `DropShadowEffect` `BlurRadius="0"`. Titres en
 `Shippori Mincho` (police réelle embarquée en `Resource` MSBuild, `src/Wallflow/Fonts/`, référencée
 par fragment `./Fonts/#Shippori Mincho` — pas de fallback système si le fichier manque).
+Le fichier est réduit aux glyphes latins (8 Mo → 70 Ko). Un titre qui sort de Latin-1 se régénère
+depuis la police d'origine (Google Fonts) :
+`pyftsubset ShipporiMincho-Bold.ttf --unicodes="U+0020-007E,U+00A0-00FF,U+0152-0153,U+0178,U+2018-201E,U+2026,U+20AC" --layout-features='*'`.
 
 ## Modèle de domaine (non persisté, sauf `Settings`)
 
@@ -647,7 +650,7 @@ Deux protections de réactivité dans `MainWindow` :
 | Dépendance | Usage | Nature |
 |-----------|-------|--------|
 | libmpv (`mpv-2.dll`) | décodage + rendu de tous les formats | binaire natif embarqué (~50-70 Mo, poids assumé) |
-| ffmpeg (`ffmpeg.exe`) | conversion unique GIF/webp → mp4 du cache perf (build ≥ 7.1 requis : décodage webp animé) | binaire natif embarqué (~145 Mo build BtbN GPL, poids assumé) |
+| ffmpeg (`ffmpeg.exe`) | conversion unique GIF/webp → mp4 du cache perf (décodage webp animé : présent sur master, absent des releases ≤ 8.1 — d'où le commit épinglé du script) | binaire natif embarqué, build minimal GPL de 5,6 Mo (`tools/build-ffmpeg-min.sh`, contrôlé contre le build BtbN complet de 145 Mo par `tools/verify-ffmpeg-min.sh`) |
 | H.NotifyIcon | icône et menu de la zone de notification | package NuGet |
 | WPF-UI (ou équivalent) | thème Fluent sombre | package NuGet |
 

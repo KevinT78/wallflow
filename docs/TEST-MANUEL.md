@@ -13,7 +13,7 @@ vérification technique (commande PowerShell à coller).
 1. Build et lancement :
    ```powershell
    dotnet build src\Wallflow\Wallflow.csproj
-   .\src\Wallflow\bin\Debug\net8.0-windows10.0.19041.0\wallflow.exe
+   .\src\Wallflow\bin\Debug\net8.0-windows\wallflow.exe
    ```
    Prérequis : `lib\libmpv-2.dll` et `lib\ffmpeg.exe` existent (copiés par le csproj à côté de l'exe).
    Fenêtre visible = la fenêtre Wallflow. Wallpaper jouant = vérifiable à l'œil sur le bureau.
