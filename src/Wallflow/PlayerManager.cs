@@ -168,7 +168,8 @@ public sealed class PlayerManager : IPlayerManager, IDisposable
 
     // Délégation pure vers la primitive COM (live-only) : l'orchestration vit dans AppService.
     public SlideshowSnapshot? PauseSlideshowIfActive() => WallpaperHost.PauseSlideshowIfActive();
-    public void ResumeSlideshow(SlideshowSnapshot snapshot) => WallpaperHost.ResumeSlideshow(snapshot);
+    public bool ResumeSlideshow(SlideshowSnapshot snapshot) => WallpaperHost.ResumeSlideshow(snapshot);
+    public string? ShowFallbackWallpaper() => WallpaperHost.ApplyFallbackWallpaper();
     public bool EnsureSlideshowPaused() => WallpaperHost.EnsureSlideshowPaused();
 
     // Quitter : mêmes symptômes qu'un Clear (bureau blanc sinon), mais l'app se termine derrière.

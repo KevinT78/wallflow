@@ -33,6 +33,10 @@ public sealed class AppService
     /// démarrage. Émis sur le thread de l'appelant (le thread UI pour toutes les actions actuelles).</summary>
     public event Action? SettingsSaveFailed;
 
+    /// <summary>Le diaporama Windows coupé par Wallflow n'a pas pu repartir (dossier déplacé…) :
+    /// message prêt à montrer à l'Utilisateur, avec l'image de secours posée à la place.</summary>
+    public event Action<string>? SlideshowRestoreFailed;
+
     private readonly IPlayerManager _players;
     private readonly ActivityMonitor _monitor;
     private bool _manualPause;
@@ -50,6 +54,12 @@ public sealed class AppService
     /// Wallpaper n'est encore affiché (sinon le diaporama, relancé par le Shutdown précédent, ne
     /// serait jamais recoupé).</summary>
     private bool _wallpaperActive;
+
+    /// <summary>Vrai dès le début de Shutdown : plus aucune réaction aux événements Windows. L'arrêt
+    /// des lecteurs attend le fil mpv en laissant passer les messages (fermeture de fenêtre → pause
+    /// auto) ; toucher alors un lecteur à moitié détruit tuait l'app (AccessViolation, 2026-12-05)
+    /// avant qu'elle ait rendu le fond d'écran.</summary>
+    private bool _shuttingDown;
 
     public AppService() : this(new PlayerManager()) { }
 
@@ -139,14 +149,24 @@ public sealed class AppService
         // Transition « aucun Wallpaper actif → actif » : coupe le diaporama Windows et garde sa
         // config. Un simple changement d'image (Wallpaper déjà actif) ne redéclenche pas de capture.
         // Détection par état runtime, pas par Settings.LastWallpaper persisté (voir _wallpaperActive).
-        // `?? l'existant` et pas une affectation sèche : PauseSlideshowIfActive renvoie null aussi
-        // quand elle a COUPÉ le diaporama mais raté sa capture (GetSlideshow en échec, cf. son
-        // try/catch). Écraser détruirait alors un snapshot persisté encore bon, et le diaporama
+        // Pas d'affectation sèche : quand PauseSlideshowIfActive a COUPÉ le diaporama mais raté sa
+        // capture (GetSlideshow en échec, cf. son try/catch), elle renvoie FolderNotCaptured.
+        // Écraser détruirait alors un snapshot persisté encore bon, et le diaporama
         // serait coupé sans plus aucune trace pour le relancer — la résilience au crash de
         // l'issue 008 défaite en silence. Contrepartie assumée : si l'Utilisateur est passé à un
         // fond fixe entre-temps, l'ancien snapshot survit et sera restauré au prochain Retirer.
+        // Une coupure sans dossier connu (FolderNotCaptured) ne remplace pas non plus un snapshot
+        // persisté encore bon ; seule, elle est gardée pour rendre un fond au Quitter.
         if (!_wallpaperActive)
-            Settings.SlideshowSnapshot = _players.PauseSlideshowIfActive() ?? Settings.SlideshowSnapshot;
+        {
+            var captured = _players.PauseSlideshowIfActive();
+            if (captured is { IsFolderKnown: true })
+                Settings.SlideshowSnapshot = captured;
+            else if (captured is null && Settings.SlideshowSnapshot is { IsFolderKnown: false })
+                Settings.SlideshowSnapshot = null; // trace périmée : plus aucun diaporama coupé, rien à rendre
+            else
+                Settings.SlideshowSnapshot ??= captured;
+        }
 
         // Joue la version convertie si elle existe déjà ; sinon l'original tout de suite,
         // et bascule à chaud vers le mp4 dès que la conversion aboutit (si toujours actif).
@@ -180,12 +200,14 @@ public sealed class AppService
         // le log (seul l'Apply apparaît), alors que c'est le chemin qui enchaîne trois réémissions
         // du WorkerW et sur lequel les écrans noirs se produisent.
         Log.Info("Retirer le fond d'écran");
-        ResumeCapturedSlideshow();
         Settings.LastWallpaper = null;
         _wallpaperActive = false;
-        _players.Clear();
+        try { _players.Clear(); }
+        catch (Exception ex) { Log.Warn($"Retirer : démontage des players échoué ({ex.Message})"); } // le fond doit être rendu quand même
+        var warning = ResumeCapturedSlideshow(); // après Clear : son repeint du bureau effacerait le secours
         SaveSettings();
         StateChanged?.Invoke();
+        if (warning != null) SlideshowRestoreFailed?.Invoke(warning); // en dernier : le message est modal
     }
 
     /// <summary>Un réglage du bureau a changé : si Wallflow a coupé un diaporama et affiche
@@ -208,13 +230,33 @@ public sealed class AppService
         _players.Resync();
     }
 
-    /// <summary>Restaure le diaporama Windows capturé (issu du Settings persisté, donc résilient au crash), puis l'oublie. No-op sinon.</summary>
-    private void ResumeCapturedSlideshow()
+    /// <summary>Restaure le diaporama Windows capturé (issu du Settings persisté, donc résilient au crash), puis l'oublie. No-op sinon.
+    /// À appeler APRÈS le démontage des players : leur restauration du bureau repeint le fond enregistré,
+    /// ce qui efface l'image de secours (vérifié live 2026-12-05 : fond noir). Renvoie le message à montrer
+    /// si le diaporama n'a pas pu repartir — à émettre en dernier par l'appelant, la boîte de message étant
+    /// modale : tant qu'elle est ouverte, les changements de réglage du bureau sont traités.</summary>
+    private string? ResumeCapturedSlideshow()
     {
-        if (Settings.SlideshowSnapshot is not { } snap) return;
-        _players.ResumeSlideshow(snap);
+        if (Settings.SlideshowSnapshot is not { } snap) return null;
+        string? warning = null;
+        if (!_players.ResumeSlideshow(snap))
+        {
+            // Sans secours, le diaporama reste coupé et le bureau vide : on pose une image fixe
+            // et on dit pourquoi, plutôt que de laisser l'Utilisateur devant un écran uni.
+            var fallback = _players.ShowFallbackWallpaper();
+            Log.Warn($"Diaporama non relancé ({snap.FolderPath}) — image de secours : {fallback ?? "aucune"}");
+            var instead = fallback is null
+                ? "Aucune image de secours n'a été trouvée : le bureau reste de couleur unie."
+                : $"Wallflow a remis l'image « {Path.GetFileName(fallback)} » pour ne pas laisser le bureau vide.";
+            warning =
+                $"Ton diaporama Windows n'a pas pu repartir : " +
+                (snap.IsFolderKnown ? $"le dossier « {snap.FolderPath} » est introuvable" : "son dossier est introuvable") +
+                $" (déplacé ou renommé ?).\n\n{instead}\n\nPour retrouver ton diaporama : Paramètres › " +
+                "Personnalisation › Arrière-plan › Diaporama › Parcourir, puis choisis le dossier à son nouvel emplacement.";
+        }
         Settings.SlideshowSnapshot = null;
         SaveSettings();
+        return warning;
     }
 
     /// <summary>« Retirer des récents » : ôte l'entrée persistée et notifie ; ne touche ni les players ni le wallpaper courant (même si c'est l'actif).</summary>
@@ -248,6 +290,7 @@ public sealed class AppService
 
     private void ApplyMonitorState(bool shouldPause)
     {
+        if (_shuttingDown) return;
         _lastMonitorShouldPause = shouldPause;
         _autoPause = shouldPause && Settings.AutoPauseEnabled;
         ApplyPauseState();
@@ -285,7 +328,7 @@ public sealed class AppService
     private void OnUiThread(Action action)
     {
         var app = System.Windows.Application.Current;
-        if (app == null) return;
+        if (app == null || _shuttingDown) return;
         var dispatcher = app.Dispatcher;
         if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
         try { dispatcher.Invoke(action); }
@@ -351,8 +394,11 @@ public sealed class AppService
     public void Shutdown()
     {
         Log.Info("Quitter");
-        ResumeCapturedSlideshow();
+        _shuttingDown = true;
         _wallpaperActive = false;
-        _players.Dispose();
+        try { _players.Dispose(); }
+        catch (Exception ex) { Log.Warn($"Quitter : démontage des players échoué ({ex.Message})"); } // le fond doit être rendu quand même
+        var warning = ResumeCapturedSlideshow(); // après Dispose : son repeint du bureau effacerait le secours
+        if (warning != null) SlideshowRestoreFailed?.Invoke(warning);
     }
 }

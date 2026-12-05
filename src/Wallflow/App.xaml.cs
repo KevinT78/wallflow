@@ -69,6 +69,16 @@ public partial class App : Application
         ListenForShowSignal();
 
         _service = new AppService();
+        // MessageBox et pas la fenêtre : au Quitter, ce message arrive pendant que l'app se ferme.
+        // Pas à la fermeture de session : une boîte modale bloquerait la déconnexion (le journal garde la trace).
+        var sessionEnding = false;
+        SessionEnding += (_, _) => sessionEnding = true;
+        _service.SlideshowRestoreFailed += message =>
+        {
+            if (!sessionEnding)
+                System.Windows.MessageBox.Show(message, "Wallflow",
+                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+        };
         _tray = BuildTray();
 
         if (!e.Args.Contains("--tray"))
