@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -187,10 +188,13 @@ public static class WallpaperHost
         }
         catch (Exception ex) { Log.Warn($"PauseSlideshowIfActive : capture ratée ({ex.Message})"); /* capture ratée : on coupe quand même le défilement ci-dessous */ }
 
-        try { dw.Enable(false); } // coupe le défilement (status → 0, plus de tick) — toujours tenté
+        var cut = false;
+        try { dw.Enable(false); cut = true; } // coupe le défilement (status → 0, plus de tick) — toujours tenté
         catch (Exception ex) { Log.Warn($"PauseSlideshowIfActive : coupure du défilement échouée ({ex.Message})"); /* best-effort : ni capture ni coupure plutôt qu'un Apply cassé */ }
 
-        return snapshot;
+        // Coupé sans config lisible : on le dit à l'appelant, qui devra rendre un fond au Quitter.
+        // Pas coupé du tout : rien à rendre, le diaporama de l'Utilisateur tourne encore.
+        return snapshot ?? (cut ? SlideshowSnapshot.FolderNotCaptured : null);
     }
 
     /// <summary>
@@ -217,9 +221,17 @@ public static class WallpaperHost
         catch (Exception ex) { Log.Warn($"EnsureSlideshowPaused échoué ({ex.Message})"); return false; }
     }
 
-    /// <summary>Relance le diaporama Windows à l'identique depuis une config capturée.</summary>
-    public static void ResumeSlideshow(SlideshowSnapshot snapshot)
+    /// <summary>Relance le diaporama Windows à l'identique depuis une config capturée. Faux si le
+    /// diaporama n'a pas pu repartir — l'appelant pose alors une image de secours.</summary>
+    public static bool ResumeSlideshow(SlideshowSnapshot snapshot)
     {
+        // Contrôle explicite : un chemin vide serait interprété par le shell comme le Bureau.
+        // File.Exists : un diaporama d'images choisies une à une capture un fichier, pas un dossier.
+        if (!Directory.Exists(snapshot.FolderPath) && !File.Exists(snapshot.FolderPath))
+        {
+            Log.Warn($"ResumeSlideshow : dossier introuvable « {snapshot.FolderPath} »");
+            return false;
+        }
         try
         {
             var dw = CreateDesktopWallpaper();
@@ -231,14 +243,52 @@ public static class WallpaperHost
             var options = snapshot.Shuffle ? DESKTOP_SLIDESHOW_OPTIONS.DSO_SHUFFLEIMAGES : 0;
             dw.SetSlideshowOptions(options, snapshot.IntervalMs);
             dw.Enable(true); // réactive le défilement coupé par PauseSlideshowIfActive
+            return true;
         }
-        catch (Exception ex) { Log.Warn($"ResumeSlideshow échoué pour {snapshot.FolderPath} ({ex.Message})"); /* best-effort : le diaporama ne reprend pas, mais l'app ne crashe pas */ }
+        catch (Exception ex)
+        {
+            // Cas réel (2026-12-05) : dossier du diaporama déplacé depuis la capture → 0x80070002.
+            // Enable(true) n'est alors jamais atteint, le diaporama reste coupé et le bureau vide.
+            Log.Warn($"ResumeSlideshow échoué pour {snapshot.FolderPath} ({ex.Message})");
+            return false;
+        }
     }
+
+    private const string WallpapersKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
+
+    /// <summary>Pose comme fond Windows une image fixe qui existe encore (voir PickFallbackImage).
+    /// Renvoie son chemin, null si aucune n'a pu être posée (le bureau reste alors de couleur unie).</summary>
+    public static string? ApplyFallbackWallpaper()
+    {
+        try { return TryApplyFallbackWallpaper(); }
+        catch (Exception ex) { Log.Warn($"Image de secours impossible ({ex.Message})"); return null; }
+    }
+
+    private static string? TryApplyFallbackWallpaper()
+    {
+        var history = Enumerable.Range(0, 5)
+            .Select(i => Registry.GetValue(WallpapersKey, $"BackgroundHistoryPath{i}", null) as string)
+            .OfType<string>();
+        var windowsDefault = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "Web", "Wallpaper", "Windows", "img0.jpg");
+        var image = PickFallbackImage(history, File.Exists, Path.GetTempPath(), windowsDefault);
+        if (image is null) return null;
+        if (SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, image, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) return image;
+        Log.Warn($"Image de secours refusée par Windows : {image} (Win32 {Marshal.GetLastWin32Error()})");
+        return null;
+    }
+
+    /// <summary>Choisit l'image de secours : la plus récente de l'historique des fonds Windows qui
+    /// existe encore, hors dossier temporaire (des outils y posent des fonds unis jetables), sinon
+    /// le fond par défaut de Windows. Null si rien n'existe.</summary>
+    public static string? PickFallbackImage(IEnumerable<string> history, Func<string, bool> exists,
+        string tempDir, string windowsDefault) =>
+        history.FirstOrDefault(p => !p.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase) && exists(p))
+        ?? (exists(windowsDefault) ? windowsDefault : null);
 
     /// <summary>BackgroundType : 0=image, 1=couleur, 2=diaporama. Seul signal fiable du mode courant.</summary>
     private static bool IsSlideshowActive() =>
-        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers",
-            "BackgroundType", 0) is int t && t == 2;
+        Registry.GetValue(WallpapersKey, "BackgroundType", 0) is int t && t == 2;
 
     private static IDesktopWallpaper CreateDesktopWallpaper()
     {

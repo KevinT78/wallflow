@@ -15,4 +15,20 @@ public class WallpaperHostTests
         Assert.False(WallpaperHost.HostsAlive([IntPtr.Zero]));           // host jamais créé
         Assert.False(WallpaperHost.HostsAlive([new IntPtr(0xDEAD)]));    // handle détruit/invalide
     }
+
+    // Historique réel du 2026-12-05 : images dans un dossier déplacé, plus un fond uni jetable
+    // posé par un outil dans le dossier temporaire — à ne jamais reprendre comme fond de secours.
+    [Fact]
+    public void PickFallbackImage_SkipsMissingAndTempImages_ThenFallsBackToWindowsDefault()
+    {
+        const string temp = @"C:\Users\Me\AppData\Local\Temp\";
+        const string def = @"C:\Windows\Web\Wallpaper\Windows\img0.jpg";
+        var onDisk = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { @"C:\Users\Me\AppData\Local\Temp\red.bmp", @"C:\Images\b.png", def };
+
+        Assert.Equal(@"C:\Images\b.png", WallpaperHost.PickFallbackImage(
+            [@"C:\Bureau\Fond\a.png", @"C:\Users\Me\AppData\Local\Temp\red.bmp", @"C:\Images\b.png"], onDisk.Contains, temp, def));
+        Assert.Equal(def, WallpaperHost.PickFallbackImage([@"C:\Bureau\Fond\a.png"], onDisk.Contains, temp, def));
+        Assert.Null(WallpaperHost.PickFallbackImage([], _ => false, temp, def));
+    }
 }

@@ -281,11 +281,10 @@ public class AppServiceTests
     }
 
     [Fact]
-    public void Apply_WithFailedCapture_KeepsThePersistedSnapshot()
+    public void Apply_NothingToCut_KeepsThePersistedSnapshot()
     {
-        // PauseSlideshowIfActive renvoie null dans deux cas indiscernables : rien à couper, ou
-        // coupé mais capture ratée. Dans le second, écraser le snapshot persisté couperait le
-        // diaporama sans laisser de quoi le relancer — issue 008 défaite en silence.
+        // PauseSlideshowIfActive renvoie null quand il n'y a rien à couper : ça ne doit pas effacer
+        // le snapshot persisté d'une session crashée — issue 008 défaite en silence sinon.
         using var iso = new TestIsolation();
         var file = iso.CreateTempMedia(".gif");
         new Settings { LastWallpaper = file, SlideshowSnapshot = Snap }.Save(); // session précédente crashée
@@ -386,6 +385,161 @@ public class AppServiceTests
 
         Assert.Equal(1, pm.ResumeSlideshowCalls);
         Assert.Equal(Snap, pm.LastResumed);
+    }
+
+    // Bug réel (2026-12-05) : dossier du diaporama déplacé depuis la capture → la relance échoue
+    // en silence et l'Utilisateur se retrouve avec un bureau vide après Quitter ou Retirer.
+    [Theory]
+    [InlineData("Shutdown")]
+    [InlineData("RemoveWallpaper")]
+    public void SlideshowFolderGone_FallsBackToStillImage_AndTellsTheUser(string action)
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager
+        {
+            SlideshowToReturn = Snap, ResumeSucceeds = false,
+            FallbackToReturn = @"C:\Windows\Web\Wallpaper\Windows\img0.jpg",
+        };
+        var svc = new AppService(pm);
+        string? warning = null;
+        svc.SlideshowRestoreFailed += m => warning = m;
+        svc.Apply(iso.CreateTempMedia(".gif"));
+
+        if (action == "Shutdown") svc.Shutdown(); else svc.RemoveWallpaper();
+
+        Assert.Equal(1, pm.FallbackCalls);
+        Assert.NotNull(warning);
+        Assert.Contains(Snap.FolderPath, warning);
+        Assert.Contains("img0.jpg", warning);
+    }
+
+    // Vérif live du 2026-12-05 : l'image de secours était posée PUIS effacée par la restauration
+    // du bureau qui suit la destruction des players (repeint du fond enregistré → fond vidé → noir).
+    // Et le message, modal, laissait tourner le recoupage du diaporama pendant que l'app se croyait
+    // encore active. Le secours doit venir après le démontage, le message tout à la fin.
+    [Theory]
+    [InlineData("Shutdown", "Dispose")]
+    [InlineData("RemoveWallpaper", "Clear")]
+    public void SlideshowFolderGone_FallbackComesAfterTeardown_AndMessageLast(string action, string teardown)
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = Snap, ResumeSucceeds = false, RecutReturns = true };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".gif"));
+        pm.Calls.Clear();
+        // Ce qu'une boîte de message modale laisse passer : un changement de réglage du bureau.
+        svc.SlideshowRestoreFailed += _ => svc.EnsureSlideshowStillPaused();
+
+        if (action == "Shutdown") svc.Shutdown(); else svc.RemoveWallpaper();
+
+        Assert.Equal([teardown, "Fallback"], pm.Calls);
+        Assert.Equal(0, pm.EnsureSlideshowPausedCalls); // le diaporama n'est plus recoupé
+    }
+
+    // Vérif live du 2026-12-05 (2e essai) : diaporama déjà cassé au lancement → coupé mais dossier
+    // non capturé → au Quitter, aucune trace pour le relancer ni poser de secours → bureau noir.
+    [Fact]
+    public void SlideshowCutWithoutKnownFolder_AtQuit_FallsBackAndWarns()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager
+        {
+            SlideshowToReturn = SlideshowSnapshot.FolderNotCaptured, ResumeSucceeds = false,
+            FallbackToReturn = @"C:\Windows\Web\Wallpaper\Windows\img0.jpg",
+        };
+        var svc = new AppService(pm);
+        string? warning = null;
+        svc.SlideshowRestoreFailed += m => warning = m;
+        svc.Apply(iso.CreateTempMedia(".gif"));
+
+        svc.Shutdown();
+
+        Assert.Equal(1, pm.FallbackCalls);
+        Assert.NotNull(warning);
+        Assert.DoesNotContain("«  »", warning); // pas de chemin vide dans le message
+        Assert.Contains("img0.jpg", warning);
+    }
+
+    [Fact]
+    public void Apply_CutWithoutKnownFolder_KeepsTheGoodPersistedSnapshot()
+    {
+        using var iso = new TestIsolation();
+        var file = iso.CreateTempMedia(".gif");
+        new Settings { LastWallpaper = file, SlideshowSnapshot = Snap }.Save(); // session précédente crashée
+        var pm = new FakePlayerManager { SlideshowToReturn = SlideshowSnapshot.FolderNotCaptured };
+
+        var svc = new AppService(pm);
+
+        Assert.Equal(Snap, svc.Settings.SlideshowSnapshot);
+    }
+
+    // Plantage live du 2026-12-05 (journal .NET) : pendant l'arrêt des lecteurs, l'attente du fil
+    // mpv laisse passer les événements Windows ; la fermeture de la fenêtre déclenche la pause auto,
+    // qui écrit dans un lecteur à moitié détruit → AccessViolation, l'app meurt avant de rendre le fond.
+    [Fact]
+    public void Shutdown_MonitorEventDuringTeardown_DoesNotTouchPlayers()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = Snap, ResumeSucceeds = false };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".gif"));
+        pm.OnDispose = () => svc.SimulateMonitorShouldPauseChanged(true);
+        var pausesBefore = pm.PauseAllCalls;
+
+        svc.Shutdown();
+
+        Assert.Equal(pausesBefore, pm.PauseAllCalls);
+        Assert.Equal(1, pm.FallbackCalls);
+    }
+
+    // Revue 2026-12-05 : le secours passe désormais après le démontage ; un démontage qui lève ne
+    // doit pas l'empêcher, sinon le bureau reste vide (invariant « jamais noir » de REVIEW.md).
+    [Theory]
+    [InlineData("Shutdown")]
+    [InlineData("RemoveWallpaper")]
+    public void TeardownThrows_SlideshowStillRestored(string action)
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = Snap };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".gif"));
+        pm.TeardownThrows = true;
+
+        if (action == "Shutdown") svc.Shutdown(); else svc.RemoveWallpaper();
+
+        Assert.Equal(1, pm.ResumeSlideshowCalls);
+    }
+
+    // Revue 2026-12-05 : une trace « coupé sans dossier » laissée par une session plantée ne doit pas
+    // survivre à une session où plus aucun diaporama n'est coupé — sinon le Quitter suivant
+    // écraserait le fond fixe choisi entre-temps par l'Utilisateur.
+    [Fact]
+    public void Apply_NothingToCut_DropsAStaleFolderNotCapturedMarker()
+    {
+        using var iso = new TestIsolation();
+        var file = iso.CreateTempMedia(".gif");
+        new Settings { LastWallpaper = file, SlideshowSnapshot = SlideshowSnapshot.FolderNotCaptured }.Save();
+        var pm = new FakePlayerManager { SlideshowToReturn = null };
+
+        var svc = new AppService(pm);
+
+        Assert.Null(svc.Settings.SlideshowSnapshot);
+    }
+
+    [Fact]
+    public void SlideshowResumes_NoFallback_NoWarning()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = Snap };
+        var svc = new AppService(pm);
+        var warned = false;
+        svc.SlideshowRestoreFailed += _ => warned = true;
+        svc.Apply(iso.CreateTempMedia(".gif"));
+
+        svc.Shutdown();
+
+        Assert.Equal(0, pm.FallbackCalls);
+        Assert.False(warned);
     }
 
     [Fact]
@@ -656,6 +810,9 @@ public class AppServiceTests
         public int ResyncCalls { get; private set; }
         public bool RecutReturns { get; set; }
         public SlideshowSnapshot? LastResumed { get; private set; }
+        public bool ResumeSucceeds { get; set; } = true;
+        public string? FallbackToReturn { get; set; }
+        public int FallbackCalls { get; private set; }
 
         public void ApplySettings(Settings settings) => LastApplied = settings;
         public void Load(string path)
@@ -668,10 +825,22 @@ public class AppServiceTests
         public void Rebuild() { }
         public void Resync() => ResyncCalls++;
         public void ResyncLight() { }
-        public void Clear() => Cleared = true;
-        public void Dispose() { }
+        public List<string> Calls { get; } = [];
+        public void Clear()
+        {
+            Cleared = true; Calls.Add("Clear");
+            if (TeardownThrows) throw new InvalidOperationException("démontage mpv (simulé)");
+        }
+        public Action? OnDispose { get; set; }
+        public bool TeardownThrows { get; set; }
+        public void Dispose()
+        {
+            Calls.Add("Dispose"); OnDispose?.Invoke();
+            if (TeardownThrows) throw new InvalidOperationException("démontage mpv (simulé)");
+        }
         public SlideshowSnapshot? PauseSlideshowIfActive() { PauseSlideshowCalls++; return SlideshowToReturn; }
-        public void ResumeSlideshow(SlideshowSnapshot snapshot) { ResumeSlideshowCalls++; LastResumed = snapshot; }
+        public bool ResumeSlideshow(SlideshowSnapshot snapshot) { ResumeSlideshowCalls++; LastResumed = snapshot; return ResumeSucceeds; }
+        public string? ShowFallbackWallpaper() { FallbackCalls++; Calls.Add("Fallback"); return FallbackToReturn; }
         public bool EnsureSlideshowPaused() { EnsureSlideshowPausedCalls++; return RecutReturns; }
     }
 }

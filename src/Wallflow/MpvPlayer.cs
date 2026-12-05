@@ -188,9 +188,17 @@ public sealed class MpvPlayer : IDisposable
             PlaybackError?.Invoke($"mpv refuse de charger {path} (erreur {code})");
     }
 
-    public void Pause() => mpv_set_property_string(_ctx, "pause", "yes");
+    public void Pause() => SetProperty("pause", "yes");
 
-    public void Resume() => mpv_set_property_string(_ctx, "pause", "no");
+    public void Resume() => SetProperty("pause", "no");
+
+    // _ctx est remis à zéro dès le début de Dispose, qui attend ensuite le fil mpv en laissant passer
+    // les messages Windows : un appel arrivé là passerait un contexte nul à libmpv (AccessViolation,
+    // crash au Quitter du 2026-12-05). Un lecteur en cours de destruction ignore donc tout ordre.
+    private void SetProperty(string name, string value)
+    {
+        if (_ctx != IntPtr.Zero) mpv_set_property_string(_ctx, name, value);
+    }
 
     // mpv n'a pas de propriété « video-fit » : le cadrage se pilote via panscan + keepaspect.
     public void ApplyVideoFit(string fit)
@@ -198,30 +206,31 @@ public sealed class MpvPlayer : IDisposable
         switch (fit)
         {
             case "cover": // remplit l'écran, rogne les bords
-                mpv_set_property_string(_ctx, "panscan", "1.0");
-                mpv_set_property_string(_ctx, "keepaspect", "yes");
+                SetProperty("panscan", "1.0");
+                SetProperty("keepaspect", "yes");
                 break;
             case "fit": // letterbox, tout visible
-                mpv_set_property_string(_ctx, "panscan", "0");
-                mpv_set_property_string(_ctx, "keepaspect", "yes");
+                SetProperty("panscan", "0");
+                SetProperty("keepaspect", "yes");
                 break;
             case "fill": // étire sans respecter le ratio
-                mpv_set_property_string(_ctx, "panscan", "0");
-                mpv_set_property_string(_ctx, "keepaspect", "no");
+                SetProperty("panscan", "0");
+                SetProperty("keepaspect", "no");
                 break;
         }
     }
 
     public void ApplyLoop(bool loop) =>
-        mpv_set_property_string(_ctx, "loop-file", loop ? "inf" : "no");
+        SetProperty("loop-file", loop ? "inf" : "no");
 
     // InvariantCulture obligatoire : en fr-FR, "F2" seul donne "1,50" et mpv rejette la valeur.
     public void ApplySpeed(double speed) =>
-        mpv_set_property_string(_ctx, "speed",
+        SetProperty("speed",
             Math.Clamp(speed, 0.25, 4.0).ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
 
     private int Command(params string[] args)
     {
+        if (_ctx == IntPtr.Zero) return -1; // lecteur en cours de destruction (voir SetProperty)
         // mpv_command attend un char*[] UTF-8 terminé par NULL.
         var ptrs = new IntPtr[args.Length + 1];
         try
