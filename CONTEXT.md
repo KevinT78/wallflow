@@ -24,10 +24,11 @@ _Avoid_: user, client
 ### Objets métier
 
 **Wallpaper** :
-Le fichier média appliqué en fond d'écran : GIF, WebP animé, mp4/webm/mkv ou image fixe. Un seul
-`Wallpaper` actif à la fois, affiché à l'identique sur tous les écrans, selon les `Réglages de
-lecture` courants (par défaut : en boucle, muet, cadré « cover », vitesse normale). C'est le
-dernier appliqué qui est restauré au démarrage de Windows.
+Le fichier média appliqué en fond d'écran : GIF, WebP animé, mp4/webm/mkv ou image fixe (jpg, png,
+bmp). Un seul `Wallpaper` actif à la fois, affiché à l'identique sur tous les écrans, selon les
+`Réglages de lecture` courants (par défaut : en boucle, muet, cadré « cover », vitesse normale ; une
+image fixe ne suit que le cadrage). Un fichier que Windows ne sait pas lire est signalé et le
+`Wallpaper` précédent revient. C'est le dernier appliqué qui est restauré au démarrage de Windows.
 _Avoid_: fond d'écran animé vs statique (pas de distinction dans le produit : même objet), thème,
 skin
 
@@ -71,9 +72,9 @@ _Avoid_: préférences, options, settings (dans la prose)
 
 **Réglages de lecture** :
 Les trois réglages qui gouvernent comment le `Wallpaper` est joué : **cadrage** (cover / fit /
-fill), **boucle** (on/off) et **vitesse** — persistée en continu (0.25x–4.0x) mais l'UI n'expose que
+fill), **boucle** (on/off) et **vitesse** — persistée en continu (0.25x–2x à la lecture) mais l'UI n'expose que
 4 paliers atteignables (0.5x, 1x, 1.5x, 2x). Globaux (pas par wallpaper), appliqués
-immédiatement, persistés. Le son est retiré du produit (`Wallpaper` toujours muet, aucun contrôle
+immédiatement, persistés. Boucle et vitesse ne concernent que les wallpapers animés. Le son est retiré du produit (`Wallpaper` toujours muet, aucun contrôle
 de volume) — voir écart DESIGN.md du 2026-08-10.
 _Avoid_: options de lecture, paramètres vidéo, volume, muet (ce ne sont plus des réglages)
 
@@ -91,14 +92,16 @@ _Avoid_: slideshow, diaporama (sans « Windows » — ce n'est pas une fonction 
 - **Pause manuelle** vs **Pause auto** : deux drapeaux distincts — la fin d'un jeu plein écran lève
   la pause auto mais ne doit jamais lever une pause manuelle posée avant.
 - **`Wallpaper`** (l'objet du produit) vs **fond d'écran Windows** (le réglage natif de l'OS) :
-  Wallflow n'utilise pas le mécanisme natif ; il affiche sa propre fenêtre derrière les icônes. Le
-  réglage natif reste enregistré, mais l'écran ne le réaffiche **pas** tout seul quand Wallflow
+  pour un `Wallpaper` animé, Wallflow n'utilise pas le mécanisme natif ; il affiche sa propre fenêtre
+  derrière les icônes. Une image fixe, elle, est posée comme fond d'écran Windows : Wallflow note
+  alors le fond d'origine et le remet au `Retirer le fond d'écran` ou au `Quitter`. Avec un
+  `Wallpaper` animé, le réglage natif reste enregistré, mais l'écran ne le réaffiche **pas** tout seul quand Wallflow
   retire sa fenêtre : Wallflow doit explicitement demander à Windows de le repeindre
   (`Restauration du bureau`), sinon le bureau reste blanc.
 
 **Restauration du bureau** :
-Action de rendre à l'`Utilisateur` son fond d'écran Windows natif, en demandant à l'OS de le
-repeindre. Déclenchée quand l'app quitte et par `Retirer le fond d'écran`. Sans elle, retirer la
+Action de rendre à l'`Utilisateur` son fond d'écran Windows natif : repeindre le fond enregistré et,
+si une image fixe l'avait remplacé, remettre celui d'origine. Déclenchée quand l'app quitte et par `Retirer le fond d'écran`. Sans elle, retirer la
 fenêtre de Wallflow laisse un bureau blanc.
 - **`Wallpaper`** (l'objet de Wallflow) vs **`Diaporama Windows`** (le réglage natif de l'OS qui fait
   défiler des images) : Wallflow ne propose pas de diaporama ; il coupe celui de Windows pendant qu'un

@@ -4,7 +4,7 @@ Protocole de vérification manuelle sur machine réelle, feature par feature. Po
 objectif, prérequis, étapes **exactes** (chemins de menu, libellés de l'UI), résultat attendu,
 vérification technique (commande PowerShell à coller).
 
-> Référence UI : barre du bas de la fenêtre = 3 boutons — « Lecture / Pause », « Volume », « Réglages »
+> Référence UI : barre du bas de la fenêtre = 2 boutons — « Lecture / Pause », « Réglages »
 > (infobulles). Le menu du tray = icône « Wallflow » dans la zone de notification.
 > Invariants purs couverts par `dotnet test` ; ce document couvre le live-only.
 
@@ -15,7 +15,8 @@ vérification technique (commande PowerShell à coller).
    dotnet build src\Wallflow\Wallflow.csproj
    .\src\Wallflow\bin\Debug\net8.0-windows\wallflow.exe
    ```
-   Prérequis : `lib\libmpv-2.dll` et `lib\ffmpeg.exe` existent (copiés par le csproj à côté de l'exe).
+   Prérequis : `lib\ffmpeg.exe` existe (copié par le csproj à côté de l'exe). Pour les fichiers HEVC et
+   webm : extensions de codecs du Microsoft Store installées.
    Fenêtre visible = la fenêtre Wallflow. Wallpaper jouant = vérifiable à l'œil sur le bureau.
 2. Journal des traces silencieuses (à garder ouvert pendant tous les tests) :
    ```powershell
@@ -29,7 +30,8 @@ vérification technique (commande PowerShell à coller).
 
 ## 1. Erreur de lecture → Snackbar (nouveau)
 
-**Objectif** : un fichier illisible est signalé à l'Utilisateur au lieu d'un écran figé silencieux.
+**Objectif** : un fichier illisible est signalé à l'Utilisateur et le fond précédent revient, au lieu
+d'un écran noir ou figé.
 
 **Étapes** :
 1. Créer un fichier corrompu (texte renommé en `.mp4`) :
@@ -40,12 +42,15 @@ vérification technique (commande PowerShell à coller).
    apparaît pendant le drag).
 
 **Résultat attendu** :
-- Une Snackbar rouge apparaît **en bas de la fenêtre**, titre « Impossible d'appliquer », pendant 4 s.
-- La grille des `Récents` et le wallpaper courant ne changent pas.
+- Une Snackbar rouge apparaît **en bas de la fenêtre**, titre « Impossible d'appliquer », pendant 4 s
+  (« Windows ne sait pas lire « corrompu.mp4 »… »).
+- Le wallpaper précédent revient (sans précédent : le bureau natif).
+- Même résultat avec `tools\bench-media\av1-illisible.mp4` (AV1 non lu).
 
 **Vérification technique** :
-- `settings.json` : `Recents` ne contient **pas** `corrompu.mp4` ; `LastWallpaper` inchangé.
-- Journal : une ligne `WARN`/`ERROR` évoquant la lecture (mpv) est apparue.
+- `settings.json` : `LastWallpaper` est revenu au wallpaper précédent. Le fichier illisible reste
+  dans `Recents`.
+- Journal : une ligne `WARN … Lecture impossible` est apparue.
 
 ---
 
@@ -125,10 +130,10 @@ l'état du toggle après l'étape 6.
 
 ---
 
-## 4. Sortie de veille → Resync (nouveau)
+## 4. Sortie de veille → rechargement (nouveau)
 
-**Objectif** : mpv peut perdre son contexte D3D pendant la veille ; le wallpaper doit reprendre à la
-reprise (`PowerModeChanged` = `Resume` → `Resync`).
+**Objectif** : le lecteur peut rester figé après une veille ; le wallpaper doit reprendre à la reprise
+(`PowerModeChanged` = `Resume` → `ResyncLight`).
 
 **Étapes** :
 1. Appliquer une vidéo avec mouvement visible, s'assurer qu'elle joue.
@@ -137,41 +142,20 @@ reprise (`PowerModeChanged` = `Resume` → `Resync`).
 
 **Résultat attendu** :
 - À la reprise, la vidéo **avance à nouveau** (le compteur de mouvement repart), sans écran figé.
-- Pas de clignotement noir prolongé (teardown + reload complet des players).
+- Pas de clignotement noir ni de fond blanc prolongé (les lecteurs et les hôtes restent en place, seul
+  le fichier est rechargé). Si les hôtes ont été perdus, ils sont recréés (au plus tard 30 s après).
 
 **Vérification technique** :
 - Journal : une ligne `INFO … Restauration du dernier wallpaper au démarrage` ne doit **pas** apparaître
-  (la reprise ne relance pas l'app : c'est le `Resync` in-process). Aucune erreur `mpv` dans le log.
+  (la reprise ne relance pas l'app : le rechargement se fait dans le processus). Une ligne
+  `Première image en … ms` apparaît, aucune ligne `Lecture impossible`.
 
 ---
 
-## 5. Volume → une seule écriture disque (nouveau)
+## 5. Volume (supprimé)
 
-**Objectif** : pendant le drag du slider, la valeur est poussée à chaud aux players **sans** écrire
-`settings.json` ; persistance unique à la fin du drag.
-
-**Étapes** :
-1. Ouvrir un 2ᵉ terminal PowerShell avec un surveillant d'écriture (il imprime `écrit` à chaque
-   modification du fichier) :
-   ```powershell
-   $f = "$env:LOCALAPPDATA\Wallflow\settings.json"
-   Get-Content $f
-   while ($true) {
-     $t = (Get-Item $f).LastWriteTime
-     Start-Sleep -Milliseconds 200
-     if ((Get-Item $f).LastWriteTime -ne $t) { "écrit: $((Get-Item $f).LastWriteTime)" }
-   }
-   ```
-2. Dans Wallflow : bouton **Volume** (barre du bas) → le flyout s'ouvre (slider + « Muet »).
-3. Faire glisser le slider **lentement** sur toute la course (~3 s), puis relâcher.
-
-**Résultat attendu** :
-- **Pendant** le drag : aucune ligne `écrit` (le volume change bien à l'oreille, mais pas sur disque).
-- **Au relâchement** : exactement **une** ligne `écrit`.
-
-**Vérification technique** :
-- `Get-Content "$env:LOCALAPPDATA\Wallflow\settings.json"` → `"Volume"` = valeur finale du slider
-  (ex. `76`), valeur entière.
+Sans objet : le son est retiré du produit (DESIGN.md, 2026-08-10), le wallpaper est toujours muet et
+aucun contrôle de volume n'existe. Numéro conservé.
 
 ---
 
@@ -183,7 +167,7 @@ gardait le chemin mort).
 **Étapes** :
 1. Appliquer 3 fichiers (A, B, C) — chacun passe en tête des `Récents`.
 2. Supprimer B du disque (Explorer : clic droit → Supprimer).
-3. Déclencher une sauvegarde : bouton **Réglages** → basculer « Boucle infinie » ou « Muet » (n'importe
+3. Déclencher une sauvegarde : bouton **Réglages** → basculer « Boucle infinie » (n'importe
    quelle action qui écrit), ou `Quitter` proprement.
 
 **Résultat attendu** :
@@ -291,7 +275,7 @@ Expand-Archive -Path .\dist\wallflow-dev-win-x64.zip -DestinationPath "$env:TEMP
 ```powershell
 [System.IO.Compression.ZipFile]::OpenRead(".\dist\wallflow-dev-win-x64.zip").Entries.FullName
 ```
-→ contient `wallflow.exe`, `libmpv-2.dll`, `ffmpeg.exe`.
+→ contient `wallflow.exe` et `ffmpeg.exe`, aucun `libmpv-2.dll`.
 - Portable : déplacer le dossier extrait, relancer → l'app marche (elle réécrit sa clé `Run` à son chemin).
 
 ---
@@ -300,17 +284,20 @@ Expand-Archive -Path .\dist\wallflow-dev-win-x64.zip -DestinationPath "$env:TEMP
 
 | # | Étape exacte | Résultat attendu |
 |---|---|---|
-| 9.1 | Drop un **GIF**, un **WebP animé**, un **.mp4**, un **.webm**, une **image .png** | Chaque fichier s'applique : image animée ou fixe, **muet** par défaut, en **boucle**, cadrage **cover** (les bords sont rognés, pas de bandes noires) |
+| 9.1 | Drop un **GIF**, un **WebP animé**, un **.mp4**, un **.webm**, une **image .png** | Chaque fichier s'applique : animation (**muette**, en **boucle**) ou image fixe, cadrage **cover** (les bords sont rognés, pas de bandes noires) ; GIF/WebP jamais convertis : l'ancien fond reste jusqu'à la fin de la conversion |
 | 9.2 | Clic **Réglages** → radios Cadrage | Cover/Fit/Fill changent le cadrage **immédiatement** |
 | 9.3 | Clic **Réglages** → radios Vitesse (0.5×/1×/1.5×/2×) | La vitesse de lecture change immédiatement |
-| 9.4 | Clic **Réglages** → « Boucle infinie » off | La vidéo s'arrête à la fin |
+| 9.4 | Clic **Réglages** → « Boucle infinie » off | La vidéo s'arrête sur sa dernière image |
 | 9.5 | Ouvrir la fenêtre après plusieurs Apply | La vignette du wallpaper actif porte **bordure + badge** ; les 10 derniers s'affichent |
 | 9.6 | Clic droit sur une vignette | Menu « Retirer des récents » et « Ouvrir l'emplacement du fichier » (Explorer ouvre le fichier sélectionné) |
 | 9.7 | Clic droit → « Retirer des récents » sur la vignette **de l'actif** | La vignette quitte la grille mais la **lecture continue** (jamais de retrait du fond d'écran) |
 | 9.8 | Bouton **Réglages** → « Retirer le fond d'écran » | Le bureau natif revient (pas de blanc), l'app reste dans le tray ; re-cliquer un `Récents` ré-applique |
 | 9.9 | Tray → « Retirer le fond d'écran » | Même comportement que 9.8 |
 | 9.10 | Tray → « Quitter » | L'app se ferme, le bureau natif revient (pas de blanc) |
-| 9.11 | Tray → « Pause » / fenêtre → « Lecture / Pause » | Pause manuelle : l'image se fige, ne se lève que par l'Utilisateur |
+| 9.11 | Tray → « Pause » / fenêtre → « Lecture / Pause » | Pause manuelle : l'animation se fige, ne se lève que par l'Utilisateur |
+| 9.12 | Noter le fond Windows, drop une **image .jpg**, puis une vidéo, puis « Retirer le fond d'écran » | L'image devient le fond Windows ; au Retirer, c'est le fond **d'origine** qui revient, pas l'image |
+| 9.13 | Appliquer une image .jpg, puis « Quitter » | Le fond Windows d'origine revient |
+| 9.14 | Drop un **.mp4 HEVC** (`tools\bench-media\hevc-reference.mp4`) | Lu si « Extensions vidéo HEVC » est installée ; sinon message d'erreur et retour au fond précédent |
 
 ## 10. Démarrage avec Windows (clé `Run`)
 
