@@ -37,7 +37,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         AutoPauseToggle.Click += OnAutoPauseToggle;
 
         _service.StateChanged += () => Dispatcher.Invoke(RefreshUi);
-        // L'erreur de lecture arrive sur la thread d'événements mpv → marshaling vers le thread UI.
+        // L'erreur de lecture arrive sur un autre thread possible → marshaling vers le thread UI.
         _service.PlaybackError += message => Dispatcher.BeginInvoke(() => ShowError(message));
         _service.SettingsSaveFailed += () => Dispatcher.BeginInvoke(() => ShowError(
             "Ce réglage sera perdu au prochain démarrage (settings.json inaccessible, voir le journal).",

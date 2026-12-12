@@ -196,8 +196,8 @@ public partial class App : Application
         thread.Start();
     }
 
-    // Filet de dernier recours : sans ça, une exception non gérée sur le thread UI (ex. libmpv-2.dll
-    // absente → DllNotFoundException à mpv_create, cf. MpvPlayer) tue le process avant même que le
+    // Filet de dernier recours : sans ça, une exception non gérée sur le thread UI (ex. Media Foundation
+    // absent d'une édition N de Windows, à la création du lecteur) tue le process avant même que le
     // tray n'existe — pas de fenêtre, pas d'icône, pas une ligne de log. C'est aussi le filet du
     // clic dans la grille (MainWindow.TryApply ne gère que le retour false d'Apply, pas une exception).
     private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
