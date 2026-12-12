@@ -91,7 +91,7 @@ public sealed class ActivityMonitor
         // Changement de source d'alimentation / sortie de veille → réévaluer immédiatement.
         SystemEvents.PowerModeChanged += (_, _) => Poll();
 
-        // Win+L laissait mpv décoder pour un écran verrouillé que personne ne voit.
+        // Win+L laissait le lecteur décoder pour un écran verrouillé que personne ne voit.
         SystemEvents.SessionSwitch += (_, e) =>
         {
             if (e.Reason == SessionSwitchReason.SessionLock) _sessionLocked = true;

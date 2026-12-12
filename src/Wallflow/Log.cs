@@ -5,7 +5,7 @@ namespace Wallflow;
 /// <summary>
 /// Journalisation minimale, sans dépendance : un fichier texte rotatif par jour dans
 /// %LOCALAPPDATA%\Wallflow\logs. Tous les chemins best-effort du produit (COM diaporama,
-/// ffmpeg, mpv) y tracent leurs échecs — seuls endroits où l'app n'a pas d'autre voix.
+/// ffmpeg, lecteur vidéo) y tracent leurs échecs — seuls endroits où l'app n'a pas d'autre voix.
 /// Thread-safe (lock), ne jette jamais : un échec d'écriture ne doit pas casser l'appelant.
 /// Isolation des tests : Enabled coupe toute écriture (aucun DirOverride ici — inutile puisque
 /// Enabled=false empêche déjà tout accès disque, y compris pour PruneOldLogs).

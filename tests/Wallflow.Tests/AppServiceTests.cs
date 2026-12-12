@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows.Threading;
 using Xunit;
 
 namespace Wallflow.Tests;
@@ -10,7 +11,7 @@ public class AppServiceTests
     {
         using var iso = new TestIsolation();
         var svc = new AppService(new FakePlayerManager());
-        var file =iso.CreateTempMedia(".gif");
+        var file =iso.CreateTempMedia(".mp4");
 
         svc.Apply(file);
         Assert.Equal(file, svc.ActiveWallpaper);
@@ -85,7 +86,7 @@ public class AppServiceTests
     {
         using var iso = new TestIsolation();
         var svc = new AppService(new FakePlayerManager());
-        var a =iso.CreateTempMedia(".gif");
+        var a =iso.CreateTempMedia(".mp4");
         var b =iso.CreateTempMedia(".mp4");
         svc.Apply(a);
         svc.Apply(b);
@@ -104,7 +105,7 @@ public class AppServiceTests
     {
         using var iso = new TestIsolation();
         var svc = new AppService(new FakePlayerManager());
-        var a =iso.CreateTempMedia(".gif");
+        var a =iso.CreateTempMedia(".mp4");
         svc.Apply(a);
 
         svc.RemoveFromRecents(a.ToUpperInvariant()); // chemins Windows insensibles à la casse
@@ -118,7 +119,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager();
         var svc = new AppService(pm);
-        var a =iso.CreateTempMedia(".gif");
+        var a =iso.CreateTempMedia(".mp4");
         svc.Apply(a); // a devient le wallpaper actif
 
         svc.RemoveFromRecents(a);
@@ -142,6 +143,233 @@ public class AppServiceTests
         Assert.Equal(before, after?.GetValue("Wallflow"));
     }
 
+    // Diaporama + GIF en premier fond : le couper avant la fin de la conversion laisse le bureau noir.
+    [Fact]
+    public void Gif_AsFirstWallpaper_LeavesTheSlideshowRunningWhileConverting()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = Snap };
+        var svc = new AppService(pm);
+
+        svc.Apply(iso.CreateTempMedia(".gif"));
+
+        Assert.Equal(0, pm.PauseSlideshowCalls);
+    }
+
+    [Fact]
+    public void Image_OverAnImage_NeverRecordsOursAsTheOriginal()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager(); // première capture illisible
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".png"));
+        pm.DesktopToReturn = new DesktopSnapshot("notre-image.png", 4);
+
+        svc.Apply(iso.CreateTempMedia(".jpg"));
+
+        Assert.Null(svc.Settings.DesktopSnapshot);
+    }
+
+    // Windows réécrit son dossier Themes : un fond rangé là doit être copié à part.
+    [Theory]
+    [InlineData("TranscodedWallpaper")]
+    [InlineData(null)] // fichier d'origine disparu du disque
+    public void KeepAside_CopiesWhatWindowsWouldOverwrite(string? themesFile)
+    {
+        using var iso = new TestIsolation();
+        var root = Path.GetDirectoryName(iso.CreateTempMedia(".mp4"))!;
+        var themes = Directory.CreateDirectory(Path.Combine(root, "Themes")).FullName;
+        File.WriteAllText(Path.Combine(themes, "TranscodedWallpaper"), "fond d'avant");
+        var image = themesFile is null ? Path.Combine(root, "disparu.jpg") : Path.Combine(themes, themesFile);
+
+        var (kept, _) = WallpaperHost.KeepAside(image, themes, Path.Combine(root, "garde"), "fond-origine");
+
+        Assert.Equal(Path.Combine(root, "garde", "fond-origine.jpg"), kept);
+        Assert.Equal("fond d'avant", File.ReadAllText(kept));
+    }
+
+    [Fact]
+    public void KeepAside_LeavesAnOrdinaryImageWhereItIs()
+    {
+        using var iso = new TestIsolation();
+        var image = iso.CreateTempMedia(".png");
+        var root = Path.GetDirectoryName(image)!;
+
+        Assert.Equal(image, WallpaperHost.KeepAside(image, Path.Combine(root, "Themes"), Path.Combine(root, "garde"), "x").Image);
+    }
+
+    // Reproduit le 2026-12-12 : fond d'origine supprimé du disque après la pose d'une image par Wallflow.
+    // Windows l'affichait encore avant Wallflow ; le Retirer doit le rendre, depuis la copie faite à la capture.
+    [Fact]
+    public void OriginalDeletedAfterCapture_ItsCopyIsWhatGetsRestored()
+    {
+        using var iso = new TestIsolation();
+        var image = iso.CreateTempMedia(".png");
+        File.WriteAllText(image, "mon fond");
+        var root = Path.GetDirectoryName(image)!;
+        var (noted, backup) = WallpaperHost.KeepAside(image, Path.Combine(root, "Themes"), Path.Combine(root, "garde"), "fond-origine");
+        var snapshot = new DesktopSnapshot(noted, 4, null, backup);
+
+        File.Delete(image);
+
+        var restored = snapshot.Restore(_ => true);
+        Assert.NotNull(restored);
+        Assert.Equal("mon fond", File.ReadAllText(restored));
+    }
+
+    // Lu le 2026-12-12 : l'original existe encore mais Windows le refuse (OneDrive hors connexion,
+    // fichier en ligne seulement). La copie faite à la capture doit être essayée avant d'abandonner.
+    [Fact]
+    public void OriginalRefusedByWindows_ItsCopyIsTriedNext()
+    {
+        using var iso = new TestIsolation();
+        var image = iso.CreateTempMedia(".png");
+        var backup = iso.CreateTempMedia(".jpg");
+        var tried = new List<string>();
+
+        var restored = new DesktopSnapshot(image, 4, null, backup).Restore(p => { tried.Add(p); return p == backup; });
+
+        Assert.Equal([image, backup], tried);
+        Assert.Equal(backup, restored);
+    }
+
+    // Revue du 2026-12-12 : la copie de l'image de l'Utilisateur restait dans le dossier de Wallflow
+    // après le Retirer. Supprimée une fois le fond rendu, sauf si Windows l'affiche depuis elle.
+    [Fact]
+    public void BackupIsDeletedOnceRestored_UnlessItIsWhatWindowsShows()
+    {
+        var snapshot = new DesktopSnapshot(@"C:\Images\fond.jpg", 4, null, @"C:\Wallflow\fond-origine.jpg");
+
+        Assert.Equal(@"C:\Wallflow\fond-origine.jpg", snapshot.BackupToDelete([@"C:\Images\fond.jpg"], @"C:\Wallflow"));
+        Assert.Null(snapshot.BackupToDelete([@"C:\Wallflow\fond-origine.jpg"], @"C:\Wallflow"));
+        Assert.Null(new DesktopSnapshot(@"C:\Images\fond.jpg", 4).BackupToDelete([@"C:\Images\fond.jpg"], @"C:\Wallflow"));
+        // Revue du 2026-12-12 : la copie est lue dans settings.json ; un chemin hors du dossier de
+        // Wallflow (fichier modifié à la main ou par un tiers) ne doit jamais être supprimé.
+        Assert.Null(new DesktopSnapshot("", 0, null, @"C:\Users\Me\Documents\cv.docx").BackupToDelete([""], @"C:\Wallflow"));
+        // Relecture : même dans le dossier de Wallflow, seules ses copies (fond-origine*.jpg) partent,
+        // et une valeur vide ou invalide ne fait pas planter le Retirer.
+        Assert.Null(new DesktopSnapshot("", 0, null, @"C:\Wallflow\settings.json").BackupToDelete([""], @"C:\Wallflow"));
+        Assert.Null(new DesktopSnapshot(@"C:\Images\fond.jpg", 4, null, "").BackupToDelete([@"C:\Images\fond.jpg"], @"C:\Wallflow"));
+        Assert.Null(new DesktopSnapshot(@"C:\Images\fond.jpg", 4, null, "\0").BackupToDelete([@"C:\Images\fond.jpg"], @"C:\Wallflow"));
+    }
+
+    private static readonly DesktopSnapshot Original = new(@"C:\Users\Me\Pictures\mon-fond.jpg", 4);
+
+    [Fact]
+    public void Image_ThenVideo_ThenRemove_GivesTheOriginalDesktopBack()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { DesktopToReturn = Original };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".png"));
+        Assert.Equal(Original, Settings.Load().DesktopSnapshot); // noté et écrit (survit à un crash)
+        pm.DesktopToReturn = new DesktopSnapshot("notre-image.png", 4);
+        svc.Apply(iso.CreateTempMedia(".jpg")); // ne doit pas devenir « le fond d'origine »
+        svc.Apply(iso.CreateTempMedia(".mp4"));
+
+        svc.RemoveWallpaper();
+
+        Assert.Equal(Original, pm.Restored);
+        Assert.Null(Settings.Load().DesktopSnapshot);
+        Assert.True(pm.Calls.IndexOf("Clear") < pm.Calls.IndexOf("RestoreDesktop"));
+    }
+
+    [Fact]
+    public void Image_ThenQuit_GivesTheOriginalDesktopBack()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { DesktopToReturn = Original };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".bmp"));
+
+        svc.Shutdown();
+
+        Assert.Equal(Original, pm.Restored);
+    }
+
+    [Fact]
+    public void Video_NeverTouchesTheNativeDesktop()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { DesktopToReturn = Original };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".mp4"));
+
+        svc.RemoveWallpaper();
+
+        Assert.Null(pm.Restored);
+        Assert.DoesNotContain("Capture", pm.Calls);
+    }
+
+    [Fact]
+    public void Slideshow_ThenImage_ThenRemove_RestartsTheSlideshowAfterTheImage()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { DesktopToReturn = Original, SlideshowToReturn = Snap };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".png"));
+
+        svc.RemoveWallpaper();
+
+        Assert.Equal(Snap, pm.LastResumed);
+        Assert.Equal(Original, pm.Restored);
+    }
+
+    [Fact]
+    public void UnreadableFile_GoesBackToThePreviousWallpaper()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager();
+        var svc = new AppService(pm);
+        var good = iso.CreateTempMedia(".mp4");
+        var bad = iso.CreateTempMedia(".mkv");
+        svc.Apply(good);
+        svc.Apply(bad);
+        string? message = null;
+        svc.PlaybackError += m => message = m;
+
+        pm.RaisePlaybackError("illisible");
+        pm.RaisePlaybackError("illisible"); // second écran : ne doit rien défaire de plus
+
+        Assert.Equal(good, svc.ActiveWallpaper);
+        Assert.Equal(good, pm.Loaded[^1]);
+        Assert.Equal(3, pm.Loaded.Count);
+        Assert.False(pm.Cleared);
+        Assert.Equal("illisible", message);
+    }
+
+    [Fact]
+    public void UnreadableFirstWallpaper_IsRemoved()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager();
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".mkv"));
+
+        pm.RaisePlaybackError("illisible");
+
+        Assert.Null(svc.ActiveWallpaper);
+        Assert.True(pm.Cleared);
+    }
+
+    [Theory]
+    [InlineData(".gif")]
+    [InlineData(".webp")]
+    public void Animation_NotYetConverted_KeepsThePreviousWallpaper(string extension)
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager();
+        var svc = new AppService(pm);
+        var video = iso.CreateTempMedia(".mp4");
+        svc.Apply(video);
+        var animation = iso.CreateTempMedia(extension);
+
+        svc.Apply(animation);
+
+        Assert.Equal([video], pm.Loaded);
+        Assert.Equal(animation, svc.ActiveWallpaper);
+    }
+
     private static readonly SlideshowSnapshot Snap = new(@"C:\Users\Me\Pictures\Slides", 600000, true);
 
     [Fact]
@@ -151,7 +379,7 @@ public class AppServiceTests
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm); // dossier temp neuf → LastWallpaper null → pas d'Apply au ctor
 
-        svc.Apply(iso.CreateTempMedia(".gif")); // transition aucun Wallpaper actif → actif
+        svc.Apply(iso.CreateTempMedia(".mp4")); // transition aucun Wallpaper actif → actif
 
         Assert.Equal(1, pm.PauseSlideshowCalls);
     }
@@ -164,7 +392,7 @@ public class AppServiceTests
         // couper le diaporama — sinon le Shutdown précédent l'a relancé et il repique le wallpaper.
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file }.Save(); // settings.json persisté simulant une session passée
 
         _ = new AppService(pm); // le ctor restaure file → transition aucun→actif
@@ -178,7 +406,7 @@ public class AppServiceTests
     {
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file }.Save();
 
         var svc = new AppService(pm);
@@ -197,7 +425,7 @@ public class AppServiceTests
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
 
-        svc.Apply(iso.CreateTempMedia(".gif")); // transition → capture
+        svc.Apply(iso.CreateTempMedia(".mp4")); // transition → capture
         svc.Apply(iso.CreateTempMedia(".mp4")); // Wallpaper déjà actif → pas de recapture
 
         Assert.Equal(1, pm.PauseSlideshowCalls);
@@ -213,7 +441,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.EnsureSlideshowStillPaused(); // un réglage du bureau a changé
 
@@ -228,7 +456,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap, RecutReturns = true };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.EnsureSlideshowStillPaused();
 
@@ -243,7 +471,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap, RecutReturns = false };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.EnsureSlideshowStillPaused();
 
@@ -257,7 +485,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
         svc.RemoveWallpaper();
 
         svc.EnsureSlideshowStillPaused();
@@ -266,18 +494,36 @@ public class AppServiceTests
     }
 
     [Fact]
-    public void SlideshowRearmed_WhenNoneWasEverCaptured_IsLeftAlone()
+    public void SlideshowNotRunning_NothingIsCutNorRebuilt()
     {
-        // Fond Windows non-diaporama à l'Apply : Wallflow n'a rien coupé, il ne doit rien couper
-        // — le no-op de la User Story 5 vaut aussi pour le garde-fou.
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = null };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.EnsureSlideshowStillPaused();
 
-        Assert.Equal(0, pm.EnsureSlideshowPausedCalls);
+        Assert.Equal(0, pm.ResyncCalls);
+        Assert.Null(svc.Settings.SlideshowSnapshot);
+    }
+
+    // Diaporama à l'arrêt à l'Apply (rien à couper), relancé ensuite : il défilait sous la vidéo
+    // jusqu'à la fermeture (mesuré 3 fois sur 3 le 2026-12-12).
+    [Fact]
+    public void SlideshowStartedAfterApply_IsCapturedCut_AndResumedOnRemove()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { SlideshowToReturn = null };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".mp4"));
+        pm.SlideshowToReturn = Snap; // il se met à défiler
+
+        svc.EnsureSlideshowStillPaused();
+
+        Assert.Equal(1, pm.ResyncCalls);
+        Assert.Equal(Snap, Settings.Load().SlideshowSnapshot);
+        svc.RemoveWallpaper();
+        Assert.Equal(Snap, pm.LastResumed);
     }
 
     [Fact]
@@ -286,7 +532,7 @@ public class AppServiceTests
         // PauseSlideshowIfActive renvoie null quand il n'y a rien à couper : ça ne doit pas effacer
         // le snapshot persisté d'une session crashée — issue 008 défaite en silence sinon.
         using var iso = new TestIsolation();
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file, SlideshowSnapshot = Snap }.Save(); // session précédente crashée
         var pm = new FakePlayerManager { SlideshowToReturn = null };            // capture ratée
 
@@ -307,7 +553,7 @@ public class AppServiceTests
         // survivrait indéfiniment.
         var newer = new SlideshowSnapshot(@"C:\Users\Me\Pictures\Autres", 900000, false);
         using var iso = new TestIsolation();
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file, SlideshowSnapshot = Snap }.Save();
         var pm = new FakePlayerManager { SlideshowToReturn = newer };
 
@@ -322,7 +568,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.RemoveWallpaper();
 
@@ -336,7 +582,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = null }; // diaporama inactif à l'Apply
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.RemoveWallpaper();
 
@@ -349,7 +595,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.RemoveWallpaper();
         svc.RemoveWallpaper(); // plus de capture en mémoire → pas de seconde restauration
@@ -379,7 +625,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.Shutdown();
 
@@ -403,7 +649,7 @@ public class AppServiceTests
         var svc = new AppService(pm);
         string? warning = null;
         svc.SlideshowRestoreFailed += m => warning = m;
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         if (action == "Shutdown") svc.Shutdown(); else svc.RemoveWallpaper();
 
@@ -425,7 +671,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap, ResumeSucceeds = false, RecutReturns = true };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
         pm.Calls.Clear();
         // Ce qu'une boîte de message modale laisse passer : un changement de réglage du bureau.
         svc.SlideshowRestoreFailed += _ => svc.EnsureSlideshowStillPaused();
@@ -450,7 +696,7 @@ public class AppServiceTests
         var svc = new AppService(pm);
         string? warning = null;
         svc.SlideshowRestoreFailed += m => warning = m;
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.Shutdown();
 
@@ -464,7 +710,7 @@ public class AppServiceTests
     public void Apply_CutWithoutKnownFolder_KeepsTheGoodPersistedSnapshot()
     {
         using var iso = new TestIsolation();
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file, SlideshowSnapshot = Snap }.Save(); // session précédente crashée
         var pm = new FakePlayerManager { SlideshowToReturn = SlideshowSnapshot.FolderNotCaptured };
 
@@ -482,7 +728,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap, ResumeSucceeds = false };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
         pm.OnDispose = () => svc.SimulateMonitorShouldPauseChanged(true);
         var pausesBefore = pm.PauseAllCalls;
 
@@ -502,7 +748,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
         pm.TeardownThrows = true;
 
         if (action == "Shutdown") svc.Shutdown(); else svc.RemoveWallpaper();
@@ -517,13 +763,26 @@ public class AppServiceTests
     public void Apply_NothingToCut_DropsAStaleFolderNotCapturedMarker()
     {
         using var iso = new TestIsolation();
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file, SlideshowSnapshot = SlideshowSnapshot.FolderNotCaptured }.Save();
         var pm = new FakePlayerManager { SlideshowToReturn = null };
 
         var svc = new AppService(pm);
 
         Assert.Null(svc.Settings.SlideshowSnapshot);
+    }
+
+    // Relance après un plantage : le diaporama est encore réglé mais coupé, il reste à rendre.
+    [Fact]
+    public void Apply_SlideshowStillSetButStopped_KeepsTheFolderNotCapturedMarker()
+    {
+        using var iso = new TestIsolation();
+        var file = iso.CreateTempMedia(".mp4");
+        new Settings { LastWallpaper = file, SlideshowSnapshot = SlideshowSnapshot.FolderNotCaptured }.Save();
+
+        var svc = new AppService(new FakePlayerManager { SlideshowToReturn = null, SlideshowCut = true });
+
+        Assert.Equal(SlideshowSnapshot.FolderNotCaptured, svc.Settings.SlideshowSnapshot);
     }
 
     [Fact]
@@ -534,7 +793,7 @@ public class AppServiceTests
         var svc = new AppService(pm);
         var warned = false;
         svc.SlideshowRestoreFailed += _ => warned = true;
-        svc.Apply(iso.CreateTempMedia(".gif"));
+        svc.Apply(iso.CreateTempMedia(".mp4"));
 
         svc.Shutdown();
 
@@ -548,7 +807,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         var pm = new FakePlayerManager { SlideshowToReturn = Snap };
         var svc = new AppService(pm);
-        var a =iso.CreateTempMedia(".gif");
+        var a =iso.CreateTempMedia(".mp4");
         svc.Apply(a);
 
         Assert.Equal(1, pm.PauseSlideshowCalls); // aucune capture en plus
@@ -599,14 +858,14 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         WallpaperCache.Disabled = false;
         var svc = new AppService(new FakePlayerManager());
-        var evicted = iso.CreateTempMedia(".gif");
+        var evicted = iso.CreateTempMedia(".mp4");
         svc.Apply(evicted);
         Directory.CreateDirectory(WallpaperCache.DirOverride!);
         var evictedCache = WallpaperCache.CachePathFor(evicted);
         File.WriteAllBytes(evictedCache, []);
 
         for (var i = 0; i < 10; i++)
-            svc.Apply(iso.CreateTempMedia(".gif")); // pousse "evicted" hors des 10 récents
+            svc.Apply(iso.CreateTempMedia(".mp4")); // pousse "evicted" hors des 10 récents
 
         Assert.False(File.Exists(evictedCache));
     }
@@ -617,7 +876,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         WallpaperCache.Disabled = false;
         var svc = new AppService(new FakePlayerManager());
-        var a = iso.CreateTempMedia(".gif");
+        var a = iso.CreateTempMedia(".mp4");
         svc.Apply(a);
         Directory.CreateDirectory(WallpaperCache.DirOverride!);
         var cache = WallpaperCache.CachePathFor(a);
@@ -634,7 +893,7 @@ public class AppServiceTests
         using var iso = new TestIsolation();
         WallpaperCache.Disabled = false;
         var svc = new AppService(new FakePlayerManager());
-        var a = iso.CreateTempMedia(".gif");
+        var a = iso.CreateTempMedia(".mp4");
         svc.Apply(a);
         Directory.CreateDirectory(WallpaperCache.DirOverride!);
         var cache = WallpaperCache.CachePathFor(a);
@@ -749,7 +1008,7 @@ public class AppServiceTests
         // ce test lève l'InvalidOperationException hors du constructeur et échoue — la même classe
         // d'échec que WallpaperHost.CreateHostFor après 3 tentatives (bureau noir définitif).
         using var iso = new TestIsolation();
-        var file = iso.CreateTempMedia(".gif");
+        var file = iso.CreateTempMedia(".mp4");
         new Settings { LastWallpaper = file }.Save();
         var pm = new FakePlayerManager { LoadThrows = true };
 
@@ -790,11 +1049,67 @@ public class AppServiceTests
         Assert.Equal(1, pm.PauseAllCalls);
     }
 
+    // Reproduit le 2026-12-12 : fond d'origine refusé (fichier et copie disparus). La note gardée ne
+    // revenait jamais et bloquait les suivantes : le fond choisi ensuite par l'Utilisateur n'était plus noté.
+    [Fact]
+    public void RemoveWallpaper_WhenTheOriginalDesktopIsRefused_ForgetsIt_AndNotesTheNextOne()
+    {
+        using var iso = new TestIsolation();
+        var pm = new FakePlayerManager { DesktopToReturn = Original, RestoreSucceeds = false };
+        var svc = new AppService(pm);
+        svc.Apply(iso.CreateTempMedia(".jpg"));
+
+        svc.RemoveWallpaper();
+
+        Assert.Null(Settings.Load().DesktopSnapshot);
+        var chosenSince = new DesktopSnapshot(@"C:\Users\Me\Pictures\nouveau-fond.jpg", 4);
+        pm.DesktopToReturn = chosenSince;
+        svc.Apply(iso.CreateTempMedia(".png"));
+        Assert.Equal(chosenSince, Settings.Load().DesktopSnapshot);
+    }
+
+    // Mesuré le 2026-12-12 : un diaporama relancé par programme n'émet pas toujours l'événement de réglage
+    // du bureau — aucun si le statut était déjà 0x1 (image fixe posée avant la vidéo), et parfois un
+    // événement lu à 0x1, 170 ms avant que le diaporama ne défile. Il doit être recoupé quand même.
+    [Fact]
+    public void SlideshowRearmedWithoutAnyEvent_IsCutAgainByThePeriodicCheck()
+    {
+        using var iso = new TestIsolation();
+        var previous = AppService.SlideshowCheckInterval;
+        AppService.SlideshowCheckInterval = TimeSpan.FromMilliseconds(20);
+        try
+        {
+            var pm = new FakePlayerManager { SlideshowToReturn = Snap, RecutReturns = true };
+            var svc = new AppService(pm);
+            svc.Apply(iso.CreateTempMedia(".mp4"));
+
+            PumpUntil(() => pm.ResyncCalls > 0, TimeSpan.FromSeconds(2)); // aucun événement : seul le temps passe
+
+            Assert.True(pm.EnsureSlideshowPausedCalls > 0);
+            Assert.True(pm.ResyncCalls > 0);
+        }
+        finally { AppService.SlideshowCheckInterval = previous; }
+    }
+
+    /// <summary>Fait tourner la file du thread (minuteries comprises) jusqu'à la condition, plafonnée.</summary>
+    private static void PumpUntil(Func<bool> done, TimeSpan timeout)
+    {
+        var end = DateTime.UtcNow + timeout;
+        while (!done() && DateTime.UtcNow < end)
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
+            Dispatcher.PushFrame(frame);
+            Thread.Sleep(5);
+        }
+    }
+
     private sealed class FakePlayerManager : IPlayerManager
     {
         public Settings? LastApplied { get; private set; }
         public bool Cleared { get; private set; }
         public bool LoadCalled { get; private set; }
+        public List<string> Loaded { get; } = [];
         public bool LoadThrows { get; set; }
         public int PauseAllCalls { get; private set; }
         public int ResumeAllCalls { get; private set; }
@@ -804,6 +1119,8 @@ public class AppServiceTests
         // Diaporama Windows (issue 007) : la config renvoyée à la capture, et les compteurs
         // d'appels qui laissent les tests vérifier l'orchestration via le seam IPlayerManager.
         public SlideshowSnapshot? SlideshowToReturn { get; set; }
+        public bool SlideshowCut { get; set; }
+        public bool IsSlideshowCut() => SlideshowCut;
         public int PauseSlideshowCalls { get; private set; }
         public int ResumeSlideshowCalls { get; private set; }
         public int EnsureSlideshowPausedCalls { get; private set; }
@@ -818,6 +1135,7 @@ public class AppServiceTests
         public void Load(string path)
         {
             LoadCalled = true;
+            Loaded.Add(path);
             if (LoadThrows) throw new InvalidOperationException("host introuvable (simulé)");
         }
         public void PauseAll() => PauseAllCalls++;
@@ -838,6 +1156,11 @@ public class AppServiceTests
             Calls.Add("Dispose"); OnDispose?.Invoke();
             if (TeardownThrows) throw new InvalidOperationException("démontage mpv (simulé)");
         }
+        public DesktopSnapshot? DesktopToReturn { get; set; }
+        public DesktopSnapshot? Restored { get; private set; }
+        public DesktopSnapshot? CaptureDesktop() { Calls.Add("Capture"); return DesktopToReturn; }
+        public bool RestoreSucceeds { get; set; } = true;
+        public bool RestoreSnapshot(DesktopSnapshot snapshot) { Restored = snapshot; Calls.Add("RestoreDesktop"); return RestoreSucceeds; }
         public SlideshowSnapshot? PauseSlideshowIfActive() { PauseSlideshowCalls++; return SlideshowToReturn; }
         public bool ResumeSlideshow(SlideshowSnapshot snapshot) { ResumeSlideshowCalls++; LastResumed = snapshot; return ResumeSucceeds; }
         public string? ShowFallbackWallpaper() { FallbackCalls++; Calls.Add("Fallback"); return FallbackToReturn; }

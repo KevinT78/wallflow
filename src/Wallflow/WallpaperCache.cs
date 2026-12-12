@@ -6,12 +6,10 @@ using System.Text;
 namespace Wallflow;
 
 /// <summary>
-/// Conversion unique GIF/webp → mp4 H.264 en cache (%LOCALAPPDATA%\Wallflow\cache) : le décodage
-/// GIF/webp de mpv est 100 % CPU (~27 % mesuré sur la machine de référence), le mp4 converti
-/// profite du décodage matériel (~7 %). Les récents et settings gardent le chemin d'origine ;
+/// Conversion unique GIF/webp → mp4 H.264 en cache (%LOCALAPPDATA%\Wallflow\cache) : le lecteur de
+/// Windows ne lit pas ces formats. Les récents et settings gardent le chemin d'origine ;
 /// seul le player reçoit le chemin converti. Sans ffmpeg.exe à côté de l'exe (jamais cherché dans le PATH),
-/// ou si la conversion échoue : l'original joue tel quel — le cache est une optimisation, jamais
-/// un point de défaillance. Réconciliation (<see cref="PruneOrphans"/>) après chaque mutation des
+/// ou si la conversion échoue : erreur à l'écran et le fond précédent reste. Réconciliation (<see cref="PruneOrphans"/>) après chaque mutation des
 /// récents : le dossier de cache ne grossit pas indéfiniment.
 /// </summary>
 public static class WallpaperCache
@@ -28,7 +26,7 @@ public static class WallpaperCache
     private static string CacheDir => DirOverride ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Wallflow", "cache");
 
-    private static bool IsConvertible(string path) =>
+    public static bool IsConvertible(string path) =>
         Convertible.Contains(Path.GetExtension(path).ToLowerInvariant());
 
     /// <summary>Chemin du mp4 déjà converti pour ce fichier, ou null (pas convertible, pas encore
@@ -41,11 +39,11 @@ public static class WallpaperCache
     }
 
     /// <summary>Convertit en arrière-plan puis appelle onConverted (thread pool) avec le chemin
-    /// du mp4. Silencieux sur échec : l'original continue de jouer.</summary>
-    public static void ConvertAsync(string path, Action<string> onConverted)
+    /// du mp4, ou onFailed : le lecteur ne sait pas lire l'original.</summary>
+    public static Task ConvertAsync(string path, Action<string> onConverted, Action? onFailed = null)
     {
-        if (Disabled || !IsConvertible(path) || !File.Exists(path)) return;
-        Task.Run(() =>
+        if (Disabled || !IsConvertible(path) || !File.Exists(path)) return Task.CompletedTask;
+        return Task.Run(() =>
         {
             try
             {
@@ -81,6 +79,7 @@ public static class WallpaperCache
                     proc.Kill(entireProcessTree: true);
                     Log.Warn($"Conversion tuée après 120s (timeout) : {path}");
                     if (File.Exists(tmp)) File.Delete(tmp);
+                    onFailed?.Invoke();
                     return;
                 }
                 if (proc.ExitCode != 0 || !File.Exists(tmp) || new FileInfo(tmp).Length == 0)
@@ -88,18 +87,21 @@ public static class WallpaperCache
                     if (proc.ExitCode != 0)
                         Log.Warn($"Conversion échouée ({proc.ExitCode}) : {path} — {stderrTask.Result.Trim()}");
                     if (File.Exists(tmp)) File.Delete(tmp);
+                    onFailed?.Invoke();
                     return;
                 }
 
                 // Deux conversions simultanées du même fichier : la première gagne, l'autre se jette.
                 if (!File.Exists(final)) File.Move(tmp, final);
                 else File.Delete(tmp);
-                onConverted(final);
+                try { onConverted(final); }
+                catch (Exception ex) { Log.Warn($"Affichage de {path} converti échoué ({ex.GetType().Name} : {ex.Message})"); }
             }
             catch (Exception ex)
             {
-                // ponytail: échec voulu du cache — l'original joue, pas de cache, on réessaiera au prochain Apply
+                // Pas de cache : on réessaiera au prochain Apply.
                 Log.Warn($"Conversion en cache échouée pour {path} ({ex.Message})");
+                onFailed?.Invoke();
             }
         });
     }
@@ -155,7 +157,7 @@ public static class WallpaperCache
     {
         var local = Path.Combine(appDir, "ffmpeg.exe");
         // Jamais le PATH : un ffmpeg.exe déposé dans un de ses dossiers serait lancé à chaque
-        // conversion (docs/securite-a-implementer.md §2). Sans ffmpeg livré, l'original joue.
+        // conversion (docs/securite-a-implementer.md §2). Sans ffmpeg livré, la conversion échoue avec un message.
         return File.Exists(local) ? local : null;
     }
 }

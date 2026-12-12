@@ -7,7 +7,7 @@ namespace Wallflow;
 
 /// <summary>
 /// Tout le WinAPI WorkerW vit ici : fait apparaître la fenêtre du shell située derrière
-/// les icônes du bureau, et y crée un HWND hôte par écran (dans lequel mpv rendra via wid).
+/// les icônes du bureau, et y crée un HWND hôte par écran (dans lequel le lecteur vidéo rend).
 /// Technique non documentée par Microsoft — référence : Lively Wallpaper.
 /// </summary>
 public static class WallpaperHost
@@ -37,13 +37,15 @@ public static class WallpaperHost
     private static extern bool IsWindow(IntPtr hwnd);
 
     [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hwnd, int command);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr GetParent(IntPtr hwnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool SystemParametersInfo(uint action, uint param, string? vparam, uint winIni);
 
     private const int WS_CHILD = 0x40000000;
-    private const int WS_VISIBLE = 0x10000000;
 
     private const uint SPI_SETDESKWALLPAPER = 0x0014;
     private const uint SPIF_UPDATEINIFILE = 0x01;
@@ -94,14 +96,14 @@ public static class WallpaperHost
     /// RestoreDesktop() après un Retirer le fond d'écran — SPI_SETDESKWALLPAPER fait réémettre le
     /// WorkerW par Explorer), et un handle périmé reste souvent un HWND valide sur lequel
     /// CreateWindowEx réussit quand même (la fenêtre existe encore, juste plus composée à l'écran) —
-    /// d'où un host "créé" sous lequel mpv échoue ensuite à s'attacher (vo: "unable to create
-    /// window"). Se fier au seul code retour de CreateWindowEx ne détecte donc pas ce cas.</summary>
+    /// d'où un host "créé" dans lequel le lecteur ne peint jamais (ancien lecteur libmpv : « unable to
+    /// create window »). Se fier au seul code retour de CreateWindowEx ne détecte donc pas ce cas.</summary>
     public static IntPtr CreateHostFor(Screen screen)
     {
         // Explorer réémet le WorkerW de façon ASYNCHRONE après Enable() ou SPI_SETDESKWALLPAPER.
         // Un host créé dans le WorkerW sortant est donc détruit avec lui quelques ms plus tard :
-        // CreateWindowEx réussit, aucune exception, et mpv hérite d'un wid mort — d'où
-        // « vo/gpu-next/win32: unable to create window » et un bureau noir. Le succès de
+        // CreateWindowEx réussit, aucune exception, et le lecteur hérite d'une fenêtre morte — d'où
+        // un bureau noir. Le succès de
         // CreateWindowEx ne prouve rien ; seule la survie du host après stabilisation le prouve.
         // Coût : ShellSettleMs par tentative sur le thread appelant (UI), donc ~120 ms au cas
         // nominal et ~360 ms au pire. Attente assumée : la réémission est asynchrone et sans
@@ -137,9 +139,20 @@ public static class WallpaperHost
     {
         var vs = SystemInformation.VirtualScreen;
         var b = screen.Bounds;
-        return CreateWindowEx(0, "Static", null, WS_CHILD | WS_VISIBLE,
+        // Caché : montré par PlayerManager à la première image de sa vidéo (voir ShowHost).
+        return CreateWindowEx(0, "Static", null, WS_CHILD,
             b.X - vs.X, b.Y - vs.Y, b.Width, b.Height, _workerW, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
     }
+
+    /// <summary>Montre ou cache un hôte. Vide, il se peint en gris clair (240, 240, 240) : il reste
+    /// caché tant que sa vidéo n'a pas d'image (captures du 2026-12-12, éclair à chaque Retirer et Remettre).</summary>
+    public static void ShowHost(IntPtr hwnd, bool show)
+    {
+        if (hwnd != IntPtr.Zero) ShowWindow(hwnd, show ? SW_SHOWNA : SW_HIDE);
+    }
+
+    private const int SW_HIDE = 0;
+    private const int SW_SHOWNA = 8;
 
     public static void DestroyHost(IntPtr hwnd)
     {
@@ -153,27 +166,169 @@ public static class WallpaperHost
     public static void RestoreDesktop() =>
         SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, null, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 
+    // ----- Image fixe : posée comme fond Windows natif, sans lecteur -----
+
+    private const string DesktopKey = @"HKEY_CURRENT_USER\Control Panel\Desktop";
+
+    /// <summary>Note le fond actuel avant d'en poser un autre, null si illisible. Si le fichier
+    /// d'origine a disparu du disque (Windows l'affiche encore depuis sa copie), c'est cette copie
+    /// qu'on garde pour pouvoir le rendre.</summary>
+    public static DesktopSnapshot? CaptureDesktop()
+    {
+        try
+        {
+            var (image, backup) = Keep(Registry.GetValue(DesktopKey, "WallPaper", "") as string ?? "", "fond-origine");
+            var dw = CreateDesktopWallpaper();
+            dw.GetPosition(out var position);
+            return new DesktopSnapshot(image, (int)position, PerMonitorImages(dw), backup);
+        }
+        catch (Exception ex) { Log.Warn($"Fond d'origine illisible ({ex.Message})"); return null; }
+    }
+
+    private static (string Image, string? Backup) Keep(string image, string name) => KeepAside(image,
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Themes"),
+        Settings.Dir, name);
+
+    /// <summary>Copie l'image affichée dans <paramref name="keepDir"/> (Backup), pour la rendre même si
+    /// l'originale disparaît d'ici le Retirer. Image : le chemin à noter — l'original pour une image
+    /// ordinaire, la copie si l'original vit dans le dossier Themes (que Windows réécrit dès qu'un autre
+    /// fond est posé) ou a déjà disparu (Windows l'affiche encore depuis TranscodedWallpaper).</summary>
+    public static (string Image, string? Backup) KeepAside(string image, string themesDir, string keepDir, string name)
+    {
+        if (image.Length == 0) return (image, null);
+        var exists = File.Exists(image);
+        var source = exists ? image : Path.Combine(themesDir, "TranscodedWallpaper");
+        if (!File.Exists(source)) return (image, null);
+        var copy = Path.Combine(keepDir, name + ".jpg");
+        try
+        {
+            if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase))
+            {
+                Directory.CreateDirectory(keepDir);
+                File.Copy(source, copy, overwrite: true); // une copie rendue au Retirer précédent est déjà en place
+            }
+        }
+        // La copie n'est qu'un secours (OneDrive hors connexion, disque plein) : le chemin reste à noter.
+        catch (Exception ex) { Log.Warn($"Copie de secours du fond impossible ({ex.Message})"); return (image, null); }
+        var ordinary = exists && !image.StartsWith(themesDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return (ordinary ? image : copy, copy);
+    }
+
+    private static Dictionary<string, string>? PerMonitorImages(IDesktopWallpaper dw)
+    {
+        dw.GetMonitorDevicePathCount(out var count);
+        var images = new Dictionary<string, string>();
+        for (uint i = 0; i < count; i++)
+        {
+            dw.GetMonitorDevicePathAt(i, out var monitor);
+            try { dw.GetWallpaper(monitor, out var path); images[monitor] = path; }
+            catch (Exception ex) { Log.Warn($"Fond d'un écran illisible ({ex.Message})"); } // écran débranché
+        }
+        if (images.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() < 2) return null;
+        var screen = 0;
+        // simplification volontaire : la copie de secours d'un écran n'est pas rendue si son original
+        // disparaît (seule l'image commune l'est), à revoir si un cas multi-écran le montre.
+        foreach (var monitor in images.Keys.ToList()) images[monitor] = Keep(images[monitor], $"fond-origine-{++screen}").Image;
+        return images;
+    }
+
+    /// <summary>Pose l'image comme fond Windows. Faux si Windows la refuse.</summary>
+    public static bool ShowImage(string path, string fit)
+    {
+        SetImageFit(fit);
+        if (SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) return true;
+        Log.Warn($"Image refusée par Windows : {path} (Win32 {Marshal.GetLastWin32Error()})");
+        return false;
+    }
+
+    /// <summary>Traduit le cadrage de Wallflow en position du fond Windows.</summary>
+    public static void SetImageFit(string fit) => SetPosition(fit switch
+    {
+        "fit" => DESKTOP_WALLPAPER_POSITION.Fit,
+        "fill" => DESKTOP_WALLPAPER_POSITION.Stretch,
+        _ => DESKTOP_WALLPAPER_POSITION.Fill,
+    });
+
+    private static void SetPosition(DESKTOP_WALLPAPER_POSITION position)
+    {
+        try { CreateDesktopWallpaper().SetPosition(position); }
+        catch (Exception ex) { Log.Warn($"Position du fond non appliquée ({ex.Message})"); }
+    }
+
+    public static bool RestoreSnapshot(DesktopSnapshot snapshot)
+    {
+        SetPosition((DESKTOP_WALLPAPER_POSITION)snapshot.Position);
+        if (snapshot.PerMonitor is { } monitors)
+        {
+            try
+            {
+                var dw = CreateDesktopWallpaper();
+                foreach (var (monitor, path) in monitors) dw.SetWallpaper(monitor, path);
+                DeleteCopies(snapshot, monitors.Values);
+                return true;
+            }
+            catch (Exception ex) { Log.Warn($"Fond par écran non rendu ({ex.Message})"); }
+        }
+        if (snapshot.Restore(image => SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, image, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE)) is { } shown)
+        {
+            DeleteCopies(snapshot, [shown]);
+            return true;
+        }
+        Log.Warn($"Fond d'origine refusé par Windows : {snapshot.Image}, copie {snapshot.Backup ?? "aucune"} (Win32 {Marshal.GetLastWin32Error()})");
+        return false;
+    }
+
+    /// <summary>Fond rendu : les copies de l'image de l'Utilisateur faites à la capture n'ont plus lieu
+    /// de rester dans le dossier de Wallflow, sauf celle que Windows affiche (revue du 2026-12-12).
+    /// Gardées si le fond est refusé : ce sont alors les seules traces de son image.</summary>
+    private static void DeleteCopies(DesktopSnapshot snapshot, IReadOnlyCollection<string> shown)
+    {
+        var copies = Directory.Exists(Settings.Dir)
+            ? Directory.GetFiles(Settings.Dir, "fond-origine-*.jpg").Where(c => !shown.Contains(c, StringComparer.OrdinalIgnoreCase))
+            : [];
+        foreach (var copy in snapshot.BackupToDelete(shown, Settings.Dir) is { } backup ? copies.Append(backup) : copies)
+        {
+            try { File.Delete(copy); }
+            catch (Exception ex) { Log.Warn($"Copie du fond d'origine non supprimée ({ex.Message})"); }
+        }
+    }
+
     // ----- Diaporama Windows natif via IDesktopWallpaper (COM, dispo depuis Windows 8) -----
     // Couche distincte du WorkerW/RestoreDesktop ci-dessus : ici on touche au RÉGLAGE natif du
     // fond (diaporama on/off), pas au repaint. Non testable unitairement (COM système) — vérifié
     // en live. Best-effort : toute erreur COM est avalée pour ne jamais casser l'Apply du wallpaper.
 
-    /// <summary>
-    /// Si le fond Windows est en mode diaporama, capture sa config (dossier + intervalle +
-    /// mélange) puis coupe le défilement via Enable(false). Retourne la config, ou null si
-    /// aucun diaporama actif (no-op). Mécanisme validé en live sur Win10 (voir Note ci-dessous).
-    /// </summary>
-    // NOTE (vérifié live 2026-07-19, Win10 19045) : l'approche « SetWallpaper avec l'image
-    // courante » du PRD NE coupe PAS le diaporama, et GetStatus n'est pas fiable en
-    // programmatique (reste DSS_ENABLED même diaporama posé). Signaux fiables retenus :
-    // registre BackgroundType==2 pour détecter, Enable(false)/Enable(true) pour couper/relancer.
-    public static SlideshowSnapshot? PauseSlideshowIfActive()
-    {
-        if (!IsSlideshowActive()) return null;
+    // NOTE (mesuré le 2026-12-12, Win10 19045, sonde qui relit GetStatus toutes les 50 ms) : le statut
+    // suit l'état réel, y compris pour un diaporama relancé par programme (SetSlideshow + Enable(true)) :
+    // 0x3 quand il défile, 0x0 après Enable(false), 0x1 après la pose d'une image fixe — BackgroundType
+    // reste alors à 2 alors que rien ne défile. Enable(false) efface Control Panel\Desktop\WallPaper
+    // dans tous les cas : couper un diaporama qui ne défile pas efface le fond affiché. La NOTE du
+    // 2026-07-19 (« GetStatus reste DSS_ENABLED en programmatique ») ne se reproduit plus.
 
+    /// <summary>Mode du fond (BackgroundType : 0 image, 1 couleur, 2 diaporama) et état du diaporama
+    /// (GetStatus), lus tels quels. Statut 0 si illisible ou hors mode diaporama : rien ne sera coupé.</summary>
+    public static (int Mode, int Status) ReadSlideshow()
+    {
+        var mode = Registry.GetValue(WallpapersKey, "BackgroundType", 0) is int t ? t : 0;
+        if (mode != 2) return (mode, 0);
+        try
+        {
+            CreateDesktopWallpaper().GetStatus(out var status);
+            return (mode, (int)status);
+        }
+        catch (Exception ex) { Log.Warn($"État du diaporama illisible ({ex.Message})"); return (mode, 0); }
+    }
+
+    /// <summary>
+    /// Capture la config du diaporama (dossier + intervalle + mélange) puis coupe le défilement via
+    /// Enable(false). La décision de couper est prise avant, sur l'état lu (PlayerManager). Retourne la
+    /// config, FolderNotCaptured si coupé sans config lisible, null si rien n'a pu être coupé.
+    /// </summary>
+    public static SlideshowSnapshot? CutSlideshow()
+    {
         IDesktopWallpaper dw;
         try { dw = CreateDesktopWallpaper(); }
-        catch (Exception ex) { Log.Warn($"PauseSlideshowIfActive : impossible de créer IDesktopWallpaper ({ex.Message})"); return null; }
+        catch (Exception ex) { Log.Warn($"CutSlideshow : impossible de créer IDesktopWallpaper ({ex.Message})"); return null; }
 
         // Capture best-effort : dossier/intervalle servent à restaurer plus tard. Son échec ne doit
         // PAS empêcher de couper le défilement — le vrai but est de stopper le flicker, pas de capturer.
@@ -186,39 +341,28 @@ public static class WallpaperHost
             dw.GetSlideshowOptions(out var options, out var tick);
             snapshot = new SlideshowSnapshot(folder, tick, (options & DESKTOP_SLIDESHOW_OPTIONS.DSO_SHUFFLEIMAGES) != 0);
         }
-        catch (Exception ex) { Log.Warn($"PauseSlideshowIfActive : capture ratée ({ex.Message})"); /* capture ratée : on coupe quand même le défilement ci-dessous */ }
+        catch (Exception ex) { Log.Warn($"CutSlideshow : capture ratée ({ex.Message})"); /* capture ratée : on coupe quand même le défilement ci-dessous */ }
 
         var cut = false;
         try { dw.Enable(false); cut = true; } // coupe le défilement (status → 0, plus de tick) — toujours tenté
-        catch (Exception ex) { Log.Warn($"PauseSlideshowIfActive : coupure du défilement échouée ({ex.Message})"); /* best-effort : ni capture ni coupure plutôt qu'un Apply cassé */ }
+        catch (Exception ex) { Log.Warn($"CutSlideshow : coupure du défilement échouée ({ex.Message})"); /* best-effort : ni capture ni coupure plutôt qu'un Apply cassé */ }
 
         // Coupé sans config lisible : on le dit à l'appelant, qui devra rendre un fond au Quitter.
         // Pas coupé du tout : rien à rendre, le diaporama de l'Utilisateur tourne encore.
         return snapshot ?? (cut ? SlideshowSnapshot.FolderNotCaptured : null);
     }
 
-    /// <summary>
-    /// Recoupe le défilement s'il a été ré-armé depuis la coupure initiale (panneau
-    /// Personnalisation, app tierce…). No-op s'il est déjà coupé. Vrai s'il a fallu recouper.
-    /// </summary>
-    // NOTE (vérifié live 2026-08-13, Win10 19045) : ici on lit DSS_ENABLED, pas DSS_SLIDESHOW.
-    // Contrairement au bit SLIDESHOW (que seule l'app Réglages lève — cf. NOTE de
-    // PauseSlideshowIfActive), DSS_ENABLED suit fidèlement Enable() : mesuré 0x3 → 0x0 sur
-    // Enable(false), tenu 4 minutes / 4 ticks, puis 0x0 → 0x3 sur Enable(true). C'est donc un
-    // signal fiable pour « quelqu'un a relancé le diaporama ». La détection du MODE diaporama
-    // reste sur BackgroundType (IsSlideshowActive), inchangée.
-    public static bool EnsureSlideshowPaused()
+    /// <summary>Vrai si l'état du diaporama dit qu'il défile : bits DSS_ENABLED ET DSS_SLIDESHOW (0x3).
+    /// 0x2 seul (réglé, arrêté, relevé le 2026-12-12) ne défile pas.</summary>
+    public static bool IsSlideshowRunning(int status) =>
+        (status & (int)(DESKTOP_SLIDESHOW_STATE.DSS_ENABLED | DESKTOP_SLIDESHOW_STATE.DSS_SLIDESHOW))
+        == (int)(DESKTOP_SLIDESHOW_STATE.DSS_ENABLED | DESKTOP_SLIDESHOW_STATE.DSS_SLIDESHOW);
+
+    /// <summary>Recoupe le défilement (Enable(false)), sans capture. Faux si la coupure a échoué.</summary>
+    public static bool StopSlideshow()
     {
-        if (!IsSlideshowActive()) return false;
-        try
-        {
-            var dw = CreateDesktopWallpaper();
-            dw.GetStatus(out var status);
-            if ((status & DESKTOP_SLIDESHOW_STATE.DSS_ENABLED) == 0) return false; // déjà coupé : cas nominal
-            dw.Enable(false);
-            return true;
-        }
-        catch (Exception ex) { Log.Warn($"EnsureSlideshowPaused échoué ({ex.Message})"); return false; }
+        try { CreateDesktopWallpaper().Enable(false); return true; }
+        catch (Exception ex) { Log.Warn($"Recoupure du diaporama échouée ({ex.Message})"); return false; }
     }
 
     /// <summary>Relance le diaporama Windows à l'identique depuis une config capturée. Faux si le
@@ -242,7 +386,7 @@ public static class WallpaperHost
             dw.SetSlideshow(array);
             var options = snapshot.Shuffle ? DESKTOP_SLIDESHOW_OPTIONS.DSO_SHUFFLEIMAGES : 0;
             dw.SetSlideshowOptions(options, snapshot.IntervalMs);
-            dw.Enable(true); // réactive le défilement coupé par PauseSlideshowIfActive
+            dw.Enable(true); // réactive le défilement coupé par CutSlideshow
             return true;
         }
         catch (Exception ex)
@@ -285,10 +429,6 @@ public static class WallpaperHost
         string tempDir, string windowsDefault) =>
         history.FirstOrDefault(p => !p.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase) && exists(p))
         ?? (exists(windowsDefault) ? windowsDefault : null);
-
-    /// <summary>BackgroundType : 0=image, 1=couleur, 2=diaporama. Seul signal fiable du mode courant.</summary>
-    private static bool IsSlideshowActive() =>
-        Registry.GetValue(WallpapersKey, "BackgroundType", 0) is int t && t == 2;
 
     private static IDesktopWallpaper CreateDesktopWallpaper()
     {

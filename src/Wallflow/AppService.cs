@@ -25,8 +25,7 @@ public sealed class AppService
     public Settings Settings { get; }
     public event Action? StateChanged;
 
-    /// <summary>Forwardé depuis les players (échec de lecture mpv) ; le consommateur (fenêtre)
-    /// le marshale vers le thread UI — ici l'événement arrive sur la thread d'événements mpv.</summary>
+    /// <summary>Forwardé depuis les players (échec de lecture), après le retour au fond précédent.</summary>
     public event Action<string>? PlaybackError;
 
     /// <summary>L'écriture de settings.json a échoué : le dernier réglage sera perdu au prochain
@@ -55,18 +54,31 @@ public sealed class AppService
     /// serait jamais recoupé).</summary>
     private bool _wallpaperActive;
 
+    /// <summary>Le diaporama a été coupé (ou il n'y en avait pas) pour l'affichage en cours.</summary>
+    private bool _slideshowCut;
+
+    /// <summary>Dernier Apply : le fichier demandé et celui affiché avant lui, pour y revenir si
+    /// le nouveau s'avère illisible (l'échec n'arrive qu'après le retour d'Apply).</summary>
+    private (string Path, string? Previous)? _lastApply;
+
     /// <summary>Vrai dès le début de Shutdown : plus aucune réaction aux événements Windows. L'arrêt
-    /// des lecteurs attend le fil mpv en laissant passer les messages (fermeture de fenêtre → pause
+    /// des lecteurs peut laisser passer les messages (fermeture de fenêtre → pause
     /// auto) ; toucher alors un lecteur à moitié détruit tuait l'app (AccessViolation, 2026-12-05)
     /// avant qu'elle ait rendu le fond d'écran.</summary>
     private bool _shuttingDown;
+
+    /// <summary>Relit l'état du diaporama Windows à intervalle fixe, en plus de l'événement
+    /// UserPreferenceChanged qui ne suffit pas (mesuré le 2026-12-12) : relancé par programme depuis
+    /// le statut 0x1 (image fixe posée avant la vidéo), le diaporama n'émet aucun événement ; depuis
+    /// 0x0, l'événement arrive parfois avant qu'il ne défile (lu 0x1, puis 0x3 170 ms plus tard).</summary>
+    private readonly System.Windows.Threading.DispatcherTimer _slideshowCheck;
 
     public AppService() : this(new PlayerManager()) { }
 
     public AppService(IPlayerManager playerManager)
     {
         _players = playerManager;
-        _players.PlaybackError += message => PlaybackError?.Invoke(message);
+        _players.PlaybackError += OnPlaybackError;
         Settings = Settings.Load();
         WallpaperCache.PruneOrphans(Settings.Recents); // purge le cache des sources supprimées pendant l'arrêt
         WallpaperCache.PruneStaleTmp(); // .tmp.mp4 présent au démarrage = déchet d'un kill précédent
@@ -85,10 +97,9 @@ public sealed class AppService
         SystemEvents.DisplaySettingsChanged += (_, _) => OnUiThread(_players.Rebuild);
         SystemEvents.PowerModeChanged += (_, e) =>
         {
-            // Après une veille, mpv peut rester figé : on force un reload du wallpaper courant
-            // (replay + réapplication des réglages/pause). ResyncLight garde le contexte mpv et
-            // le host Win32 vivants (évite ~400ms de recompilation shader gpu-next mesurés sur
-            // un Resync classique) — un vrai changement d'écrans passe par Rebuild/Resync.
+            // Après une veille, le lecteur peut rester figé : on force un reload du wallpaper courant
+            // (replay + réapplication des réglages/pause). ResyncLight garde lecteurs et hosts
+            // vivants — un vrai changement d'écrans passe par Rebuild/Resync.
             if (e.Mode == PowerModes.Resume)
                 OnUiThread(_players.ResyncLight);
         };
@@ -97,17 +108,26 @@ public sealed class AppService
         // Personnalisation, app tierce). La coupure elle-même tient — mesuré 4 min / 4 ticks —
         // mais rien ne la repose une fois défaite, et le flash périodique revient alors jusqu'au
         // prochain redémarrage de l'app. Enable() écrit dans Control Panel\Desktop, ce que cet
-        // événement signale (vérifié live 2026-08-13 : category=Desktop à chaque Enable) — d'où un
-        // garde-fou événementiel plutôt qu'un polling. Le tick du diaporama, lui, reste indétectable
-        // (cf. PRD) : on ne détecte pas le repaint, on maintient sa cause coupée.
+        // événement signale (vérifié live 2026-08-13 : category=Desktop à chaque Enable) — mais pas
+        // toujours à temps ni du tout, d'où aussi la relecture périodique (_slideshowCheck). Le tick du
+        // diaporama, lui, reste indétectable (cf. PRD) : on ne détecte pas le repaint, on maintient sa
+        // cause coupée.
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
             if (e.Category == UserPreferenceCategory.Desktop)
                 OnUiThread(EnsureSlideshowStillPaused);
         };
+        _slideshowCheck = new System.Windows.Threading.DispatcherTimer { Interval = SlideshowCheckInterval };
+        _slideshowCheck.Tick += (_, _) =>
+        {
+            // Une exception ici serait fatale (Tick → Dispatcher → processus) : Resync peut lever.
+            try { EnsureSlideshowStillPaused(); }
+            catch (Exception ex) { Log.Warn($"Relecture du diaporama échouée ({ex.GetType().Name} : {ex.Message})"); }
+        };
+        _slideshowCheck.Start();
 
         // Mémorise les settings dans le manager avant le premier Load, pour qu'il
-        // les applique aux players qu'il créera (sinon défauts mpv : muet, 1x, cover).
+        // les applique aux players qu'il créera (sinon défauts du lecteur : muet, 1x, cover).
         _players.ApplySettings(Settings);
         if (Settings.LastWallpaper is { } last && File.Exists(last))
         {
@@ -146,6 +166,36 @@ public sealed class AppService
             return false;
         Log.Info($"Apply : {path}");
 
+        // GIF/WebP encore à convertir : le diaporama ne sera coupé qu'une fois l'animation prête,
+        // sinon le bureau reste noir pendant toute la conversion.
+        if (!(WallpaperCache.IsConvertible(path) && WallpaperCache.TryGet(path) is null)) PauseSlideshow();
+
+        // Image fixe : noter le fond de l'Utilisateur et l'écrire AVANT de le remplacer (crash).
+        // ??= : une image posée par-dessus une autre ne doit pas devenir « le fond d'origine ».
+        var oursIsShowing = _wallpaperActive && PlayerManager.IsImage(Settings.LastWallpaper!);
+        if (PlayerManager.IsImage(path) && Settings.DesktopSnapshot is null && !oursIsShowing)
+        {
+            Settings.DesktopSnapshot = _players.CaptureDesktop();
+            SaveSettings();
+        }
+
+        _lastApply = (path, _wallpaperActive ? Settings.LastWallpaper : null);
+        Show(path);
+        Settings.LastWallpaper = path;
+        Settings.Recents.Remove(path);
+        Settings.Recents.Insert(0, path);
+        if (Settings.Recents.Count > 10)
+            Settings.Recents.RemoveRange(10, Settings.Recents.Count - 10);
+        SaveSettings();
+        WallpaperCache.PruneOrphans(Settings.Recents);
+        _wallpaperActive = true;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Coupe le diaporama Windows une fois par affichage, et garde sa config.</summary>
+    private void PauseSlideshow()
+    {
         // Transition « aucun Wallpaper actif → actif » : coupe le diaporama Windows et garde sa
         // config. Un simple changement d'image (Wallpaper déjà actif) ne redéclenche pas de capture.
         // Détection par état runtime, pas par Settings.LastWallpaper persisté (voir _wallpaperActive).
@@ -157,40 +207,75 @@ public sealed class AppService
         // fond fixe entre-temps, l'ancien snapshot survit et sera restauré au prochain Retirer.
         // Une coupure sans dossier connu (FolderNotCaptured) ne remplace pas non plus un snapshot
         // persisté encore bon ; seule, elle est gardée pour rendre un fond au Quitter.
-        if (!_wallpaperActive)
-        {
-            var captured = _players.PauseSlideshowIfActive();
-            if (captured is { IsFolderKnown: true })
-                Settings.SlideshowSnapshot = captured;
-            else if (captured is null && Settings.SlideshowSnapshot is { IsFolderKnown: false })
-                Settings.SlideshowSnapshot = null; // trace périmée : plus aucun diaporama coupé, rien à rendre
-            else
-                Settings.SlideshowSnapshot ??= captured;
-        }
+        if (_slideshowCut) return;
+        _slideshowCut = true;
+        var captured = _players.PauseSlideshowIfActive();
+        if (captured is { IsFolderKnown: true })
+            Settings.SlideshowSnapshot = captured;
+        else if (captured is null && !_players.IsSlideshowCut() && Settings.SlideshowSnapshot is { IsFolderKnown: false })
+            Settings.SlideshowSnapshot = null; // trace périmée : le fond n'est plus réglé sur Diaporama
+        else
+            Settings.SlideshowSnapshot ??= captured;
+    }
 
-        // Joue la version convertie si elle existe déjà ; sinon l'original tout de suite,
-        // et bascule à chaud vers le mp4 dès que la conversion aboutit (si toujours actif).
-        var cached = WallpaperCache.TryGet(path);
-        _players.Load(cached ?? path);
-        if (cached is null)
-            WallpaperCache.ConvertAsync(path, converted =>
-                // Le test « toujours actif » doit vivre dans le lambda dispatché : vérifié sur le
-                // thread pool, un Apply intercalé serait écrasé par le mp4 converti périmé.
-                System.Windows.Application.Current?.Dispatcher.Invoke(() =>
-                {
-                    if (string.Equals(Settings.LastWallpaper, path, StringComparison.OrdinalIgnoreCase))
-                        _players.Load(converted);
-                }));
-        Settings.LastWallpaper = path;
-        Settings.Recents.Remove(path);
-        Settings.Recents.Insert(0, path);
-        if (Settings.Recents.Count > 10)
-            Settings.Recents.RemoveRange(10, Settings.Recents.Count - 10);
+    /// <summary>Charge le fichier, ou sa version convertie. Le lecteur de Windows ne lit pas les
+    /// GIF/WebP : tant que la conversion n'est pas finie, le fond précédent reste affiché.</summary>
+    private void Show(string path)
+    {
+        if (!WallpaperCache.IsConvertible(path))
+        {
+            _players.Load(path);
+            return;
+        }
+        if (WallpaperCache.TryGet(path) is { } cached)
+        {
+            _players.Load(cached);
+            return;
+        }
+        // Le test « toujours actif » doit vivre dans le lambda dispatché : vérifié sur le
+        // thread pool, un Apply intercalé serait écrasé par le mp4 converti périmé.
+        WallpaperCache.ConvertAsync(path,
+            converted => System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                if (!string.Equals(Settings.LastWallpaper, path, StringComparison.OrdinalIgnoreCase)) return;
+                PauseSlideshow();
+                SaveSettings();
+                _players.Load(converted);
+            }),
+            () => System.Windows.Application.Current?.Dispatcher.Invoke(() =>
+            {
+                if (string.Equals(Settings.LastWallpaper, path, StringComparison.OrdinalIgnoreCase))
+                    OnPlaybackError($"La conversion de « {Path.GetFileName(path)} » a échoué.");
+            }));
+    }
+
+    /// <summary>Un fichier illisible ne doit ni rester « actif » ni laisser un bureau noir : retour
+    /// au fond précédent, ou retrait s'il n'y en avait pas. Le message n'est émis qu'ensuite.</summary>
+    private void OnPlaybackError(string message)
+    {
+        if (_lastApply is { } last && last.Path == Settings.LastWallpaper && last.Previous != last.Path)
+        {
+            _lastApply = null;
+            if (last.Previous is { } previous && File.Exists(previous))
+            {
+                Apply(previous);
+                _lastApply = null; // le retour en arrière ne se re-annule pas
+            }
+            else RemoveWallpaper();
+        }
+        PlaybackError?.Invoke(message);
+    }
+
+    /// <summary>Rend le fond noté avant la première image fixe, puis l'oublie, rendu ou non. No-op sinon.
+    /// Un refus veut dire que Windows n'a repris ni l'image ni sa copie : retenter plus tard ne la rendrait pas, et
+    /// la note gardée empêchait de noter les fonds suivants (2026-12-12).</summary>
+    private void RestoreOriginalDesktop()
+    {
+        if (Settings.DesktopSnapshot is not { } snapshot) return;
+        try { _players.RestoreSnapshot(snapshot); } // refus déjà journalisé par WallpaperHost
+        catch (Exception ex) { Log.Warn($"Fond d'origine non rendu ({ex.Message})"); }
+        Settings.DesktopSnapshot = null;
         SaveSettings();
-        WallpaperCache.PruneOrphans(Settings.Recents);
-        _wallpaperActive = true;
-        StateChanged?.Invoke();
-        return true;
     }
 
     /// <summary>« Retirer le fond d'écran » : rend le bureau natif, app vivante dans le tray. Ré-applicable via Récents.</summary>
@@ -204,29 +289,35 @@ public sealed class AppService
         _wallpaperActive = false;
         try { _players.Clear(); }
         catch (Exception ex) { Log.Warn($"Retirer : démontage des players échoué ({ex.Message})"); } // le fond doit être rendu quand même
+        RestoreOriginalDesktop(); // après Clear (son repeint), avant le diaporama qui reprend la main
         var warning = ResumeCapturedSlideshow(); // après Clear : son repeint du bureau effacerait le secours
         SaveSettings();
         StateChanged?.Invoke();
         if (warning != null) SlideshowRestoreFailed?.Invoke(warning); // en dernier : le message est modal
     }
 
-    /// <summary>Un réglage du bureau a changé : si Wallflow a coupé un diaporama et affiche
-    /// toujours un Wallpaper, le recoupe au cas où il aurait été ré-armé. No-op si l'Utilisateur
-    /// n'avait pas de diaporama (rien n'a été capturé) ou si Wallflow n'affiche plus rien — dans
-    /// ce cas le diaporama lui appartient de nouveau et on n'y touche pas. Notre propre
-    /// Enable(false) relève l'événement : le second passage voit le diaporama déjà coupé et
-    /// s'arrête, pas de boucle.</summary>
+    /// <summary>Un réglage du bureau a changé (ou relecture périodique) : tant que Wallflow affiche un
+    /// Wallpaper, coupe le diaporama Windows s'il défile — relancé, ou à l'arrêt à l'Apply et parti
+    /// depuis. Sans Wallpaper affiché, le diaporama appartient à l'Utilisateur et on n'y touche pas.
+    /// Notre propre Enable(false) relève l'événement : le second passage le voit coupé, pas de boucle.</summary>
     public void EnsureSlideshowStillPaused()
     {
-        if (!_wallpaperActive || Settings.SlideshowSnapshot is null) return;
-        if (!_players.EnsureSlideshowPaused()) return;
+        if (!_wallpaperActive || !_slideshowCut) return;
+        if (Settings.SlideshowSnapshot is null)
+        {
+            // À l'arrêt au départ, donc rien de noté : s'il défile maintenant, noté puis coupé.
+            if (_players.PauseSlideshowIfActive() is not { } captured) return;
+            Settings.SlideshowSnapshot = captured;
+            SaveSettings();
+        }
+        else if (!_players.EnsureSlideshowPaused()) return;
 
         Log.Info("Diaporama Windows ré-armé pendant la session — recoupé");
         // Enable() fait réémettre le WorkerW par Explorer (cf. CreateHostFor) : les fenêtres hôtes
         // en place deviennent orphelines et plus rien n'est peint — écran noir. À l'Apply le
         // problème ne se pose pas, la coupure y précède la création des hôtes ; ici elle la suit,
         // donc il faut recréer. Resync (pas ResyncLight) : c'est le HOST Win32 qu'Explorer a
-        // détruit, pas seulement le contexte mpv.
+        // détruit, pas seulement le lecteur.
         _players.Resync();
     }
 
@@ -237,6 +328,7 @@ public sealed class AppService
     /// modale : tant qu'elle est ouverte, les changements de réglage du bureau sont traités.</summary>
     private string? ResumeCapturedSlideshow()
     {
+        _slideshowCut = false;
         if (Settings.SlideshowSnapshot is not { } snap) return null;
         string? warning = null;
         if (!_players.ResumeSlideshow(snap))
@@ -340,6 +432,9 @@ public sealed class AppService
     /// que Settings.DirOverride pour le settings.json).</summary>
     public static bool SkipRunKey { get; set; }
 
+    /// <summary>Intervalle de relecture de l'état du diaporama Windows. Réduit par les tests uniquement.</summary>
+    public static TimeSpan SlideshowCheckInterval { get; set; } = TimeSpan.FromSeconds(10);
+
     /// <summary>Réécrite à chaque lancement : le zip portable peut être déplacé, la clé suit l'exe.</summary>
     private void WriteRunKey()
     {
@@ -395,9 +490,11 @@ public sealed class AppService
     {
         Log.Info("Quitter");
         _shuttingDown = true;
+        _slideshowCheck.Stop();
         _wallpaperActive = false;
         try { _players.Dispose(); }
         catch (Exception ex) { Log.Warn($"Quitter : démontage des players échoué ({ex.Message})"); } // le fond doit être rendu quand même
+        RestoreOriginalDesktop();
         var warning = ResumeCapturedSlideshow(); // après Dispose : son repeint du bureau effacerait le secours
         if (warning != null) SlideshowRestoreFailed?.Invoke(warning);
     }
