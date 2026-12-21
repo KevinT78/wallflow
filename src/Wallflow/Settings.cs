@@ -22,6 +22,9 @@ public class Settings
     /// <summary>Snapshot du diaporama Windows capturé, persisté pour résilience au crash (issue 008).</summary>
     public SlideshowSnapshot? SlideshowSnapshot { get; set; }
 
+    /// <summary>Fond Windows noté avant la première image fixe, persisté pour résilience au crash.</summary>
+    public DesktopSnapshot? DesktopSnapshot { get; set; }
+
     private double _speed = 1.0;
     public double Speed
     {
@@ -32,7 +35,7 @@ public class Settings
     /// <summary>Remplace le dossier %LocalAppData%\Wallflow pour Load/Save. Isolation des tests uniquement.</summary>
     public static string? DirOverride { get; set; }
 
-    private static string Dir => DirOverride ??
+    public static string Dir => DirOverride ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Wallflow");
     private static string FilePath => Path.Combine(Dir, "settings.json");
 

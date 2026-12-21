@@ -498,6 +498,8 @@ tools/*
 !tools/setup-binaries.sh
 !tools/build-ffmpeg-min.sh
 !tools/verify-ffmpeg-min.sh
+!tools/mesure-ressources.ps1
+!tools/mesure-fluidite.py
 !tools/bench-media/
 !tools/bench-media/*
 .claude

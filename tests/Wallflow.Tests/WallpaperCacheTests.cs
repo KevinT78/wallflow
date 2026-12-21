@@ -119,6 +119,22 @@ public class WallpaperCacheTests
     }
 
     [Fact]
+    public async Task ConvertAsync_FailureWhileShowingTheResult_IsNotAConversionFailure()
+    {
+        if (WallpaperCache.FindFfmpegIn(AppContext.BaseDirectory) is null) return; // cf. test précédent
+        using var iso = new TestIsolation();
+        WallpaperCache.Disabled = false;
+        var gif = iso.CreateTempMedia(".gif");
+        using (var bmp = new System.Drawing.Bitmap(4, 4))
+            bmp.Save(gif, System.Drawing.Imaging.ImageFormat.Gif);
+        var failed = false;
+
+        await WallpaperCache.ConvertAsync(gif, _ => throw new InvalidOperationException("hôte introuvable"), () => failed = true);
+
+        Assert.False(failed);
+    }
+
+    [Fact]
     public void FindFfmpegIn_ReturnsFfmpegNextToExe()
     {
         var appDir = Path.Combine(Path.GetTempPath(), "WallflowTests_App_" + Guid.NewGuid());

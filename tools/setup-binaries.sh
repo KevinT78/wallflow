@@ -190,8 +190,8 @@ finish() {
 # Replace the example below. Set the two totals to match the stages you write.
 # ──────────────────────────────────────────────────────────────────────────
 
-TOTAL_STAGES=4
-TOTAL_MINUTES=6
+TOTAL_STAGES=3
+TOTAL_MINUTES=4
 
 # Racine du repo = parent de tools/, quel que soit le cwd de l'appelant.
 REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -200,9 +200,9 @@ LIB_DIR="$REPO_ROOT/lib"
 # Dossier Téléchargements de l'utilisateur, pour proposer la copie automatique.
 DOWNLOADS="${DOWNLOADS:-$HOME/Downloads}"
 
-# Plancher de taille commun aux deux binaires (les vrais font 117 et 144 Mo).
-# Écarte un fichier tronqué ou une page d'erreur HTML renommée en .dll/.exe.
-MIN_MB=20
+# Plancher de taille : le ffmpeg minimal fait 5,6 Mo. Écarte un fichier tronqué ou une page
+# d'erreur HTML renommée en .exe.
+MIN_MB=3
 
 # have_binary CHEMIN — le binaire est-il en place et plausible (≥ MIN_MB) ?
 have_binary() {
@@ -249,7 +249,7 @@ collect_binary() {
   fi
 
   # Candidat le plus récemment modifié sous ~/Downloads (profondeur 3 : couvre
-  # Downloads/mpv-dev-x86_64-.../ après extraction). Trié par mtime décroissant
+  # Downloads/ffmpeg-n8.1-.../bin après extraction). Trié par mtime décroissant
   # pour tomber sur le dernier build téléchargé quand il y en a plusieurs.
   if [[ -d "$DOWNLOADS" ]]; then
     found=$(find "$DOWNLOADS" -maxdepth 3 -name "$name" -type f -printf '%T@\t%p\n' \
@@ -289,7 +289,7 @@ collect_binary() {
 # du dernier maillon, jamais celui de ffmpeg.
 # Deux formes existent : une release numérotée ("ffmpeg version 7.1.1") et un
 # build git master ("ffmpeg version N-125658-g0869e710e6-20260718"), que les
-# builds gyan.dev « git » et les mpv-dev de shinchiro utilisent couramment.
+# builds gyan.dev « git » utilisent couramment.
 ffmpeg_version() {
   local out
   out=$("$1" -version 2>/dev/null) || return 1
@@ -309,12 +309,12 @@ version_ok() {
   (( min >= 1 ))
 }
 
-banner "Wallflow — binaires de dev (libmpv + ffmpeg)"
+banner "Wallflow — binaire de dev (ffmpeg)"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
 stage "Prérequis" 1
-say "Deux binaires natifs sont exclus du dépôt (trop lourds pour git) et"
-say "doivent être posés dans lib/ : libmpv-2.dll et ffmpeg.exe."
+say "Un binaire natif est exclu du dépôt (trop lourd pour git) et doit être"
+say "posé dans lib/ : ffmpeg.exe."
 say ""
 
 if command -v dotnet >/dev/null 2>&1; then
@@ -323,28 +323,13 @@ else
   warn "dotnet introuvable dans le PATH — installe le .NET SDK avant de builder."
   SKIPPED+=(".NET SDK (https://dotnet.microsoft.com/download)")
 fi
-note "Il te faudra de quoi ouvrir un .7z pour libmpv (7-Zip : https://www.7-zip.org)."
 pause "Prêt ?"
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
-stage "libmpv-2.dll" 2
-say "Build Windows de libmpv par shinchiro (celui que Wallflow attend)."
-open_url "https://github.com/shinchiro/mpv-winbuild-cmake/releases/latest"
-step "Dans les Assets de la release, prends le fichier nommé"
-note "    mpv-dev-x86_64-<date>-git-<hash>.7z"
-note "  ('dev' — pas mpv-x86_64 tout court : c'est celui qui contient la DLL)"
-step "Extrais l'archive (clic droit → 7-Zip → Extraire ici)."
-step "La DLL est à la racine de l'archive : libmpv-2.dll (~100-120 Mo)."
-note "Si ton build la nomme mpv-2.dll, le code accepte les deux noms, mais"
-note "garde libmpv-2.dll comme destination (c'est ce que copie le .csproj)."
-say ""
-collect_binary "libmpv-2.dll" "$LIB_DIR/libmpv-2.dll" || true
-
-# ── 3 ─────────────────────────────────────────────────────────────────────
 stage "ffmpeg.exe" 2
 say "ffmpeg ≥ 7.1 requis : c'est la version qui décode le WebP animé."
 note "Obligatoire dans lib/ : l'app ne prend ffmpeg qu'à côté de son exe, jamais"
-note "dans le PATH (sécurité). Sans lui, GIF et WebP jouent sans conversion."
+note "dans le PATH (sécurité). Sans lui, les GIF et WebP animés ne s'affichent pas."
 open_url "https://github.com/BtbN/FFmpeg-Builds/releases/latest"
 step "Dans les Assets, prends une build win64 numérotée en ≥ 7.1, p. ex."
 note "    ffmpeg-n8.1-latest-win64-gpl-8.1.zip"
@@ -370,11 +355,11 @@ if collect_binary "ffmpeg.exe" "$LIB_DIR/ffmpeg.exe"; then
 fi
 pause "Continuer vers la vérification ?"
 
-# ── 4 ─────────────────────────────────────────────────────────────────────
+# ── 3 ─────────────────────────────────────────────────────────────────────
 stage "Vérification" 1
 say "État de lib/ :"
 BINARIES_OK=1
-for f in libmpv-2.dll ffmpeg.exe; do
+for f in ffmpeg.exe; do
   if have_binary "$LIB_DIR/$f"; then
     printf '  %s✓%s lib/%-16s %s Mo\n' "$GREEN" "$RESET" "$f" "$(size_mb "$LIB_DIR/$f")"
   else
@@ -386,7 +371,7 @@ done
 if (( BINARIES_OK == 0 )); then
   say ""
   warn "Un binaire manque : le build restera vert (le .csproj les copie sous"
-  note "condition d'existence) mais l'app ne pourra pas lire de wallpaper."
+  note "condition d'existence) mais l'app ne pourra pas lire les GIF ni les WebP."
 fi
 
 say ""

@@ -1,5 +1,5 @@
 # Empaquette le zip portable (DESIGN.md : distribution = zip portable, pas d'installeur).
-# Publie en Release, récupère les binaires natifs hors git (libmpv-2.dll, ffmpeg.exe — voir README)
+# Publie en Release, récupère le binaire natif hors git (ffmpeg.exe — voir README)
 # et zippe le tout dans dist/.
 #
 # Usage : .\package.ps1 [-Version 1.2.0] [-OutDir ..\dist]
@@ -14,16 +14,18 @@ $root = Resolve-Path "$PSScriptRoot\.."
 $staging = Join-Path $env:TEMP ("wallflow-pkg-" + [guid]::NewGuid())
 
 if (-not $Version) {
+    # PowerShell 5 + Stop : le « fatal: No names found » de git sur stderr devient une erreur bloquante.
+    $ErrorActionPreference = "Continue"
     $tag = git -C $root describe --tags --abbrev=0 2>$null
+    $ErrorActionPreference = "Stop"
     $Version = if ($LASTEXITCODE -eq 0 -and $tag) { $tag } else { "dev" }
 }
 
-# Publie Release dans le staging (libmpv/ffmpeg y sont déjà copiés par le csproj si lib/ existe).
+# Publie Release dans le staging (ffmpeg y est déjà copié par le csproj si lib/ existe).
 dotnet publish "$root\src\Wallflow\Wallflow.csproj" -c Release -o $staging
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish a échoué" }
 
-# Binaires natifs hors git : échec explicite s'ils manquent (le csproj les ignore en silence).
-Copy-Item "$root\lib\libmpv-2.dll" $staging -ErrorAction Stop
+# Binaire natif hors git : échec explicite s'il manque (le csproj l'ignore en silence).
 Copy-Item "$root\lib\ffmpeg.exe" $staging -ErrorAction Stop
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null

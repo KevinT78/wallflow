@@ -14,9 +14,9 @@ Source de vérité produit. Tout écart doit être argumenté ici avant d'être 
 | Sujet | Décision |
 |---|---|
 | Cible | App distribuable, Windows 10/11 uniquement |
-| Formats | GIF, WebP animé, mp4/webm/mkv, images fixes — pas de HTML |
-| Stack | .NET 8 + WPF, libmpv comme moteur de lecture unique, P/Invoke pour WorkerW |
-| Multi-écran | Même wallpaper sur tous les écrans (une instance mpv par écran) |
+| Formats | GIF, WebP animé, mp4 (H.264, HEVC), webm (VP8, VP9), mkv selon les codecs Windows, images fixes (jpg, png, bmp) — pas de HTML, pas d'AV1. **Écart (2026-12-12)**, voir la section dédiée ci-dessous. |
+| Stack | .NET 8 + WPF, lecteur vidéo de Windows (Media Foundation, `IMFMediaEngine` via `Vortice.MediaFoundation`), P/Invoke pour WorkerW. **Écart (2026-12-12)** : remplace libmpv. |
+| Multi-écran | Même wallpaper sur tous les écrans (un lecteur vidéo par écran ; une image fixe passe par le fond Windows, sans lecteur) |
 | Performance | Pause automatique si app en plein écran OU sur batterie/économie d'énergie. **Écart (passe d'améliorations 2026-09-12, voir section dédiée ci-dessous)** : étendue à la fenêtre maximisée et au verrou de session, et rendue débrayable (toggle Réglages) — « non négociable » ne tenait plus dès lors qu'un toggle existe. |
 | Lecture | Défauts : muet, cadrage cover, boucle infinie. **Écart (branche `feat/playback-settings`)** : réglages de lecture livrés — cadrage, vitesse par paliers, boucle (voir [docs/PRD-reglages-lecture.md](docs/PRD-reglages-lecture.md)). **Écart (carte `menu-tray-vermillon`, 2026-08-10)** : le son est retiré entièrement (UI fenêtre/tray + `Settings.Volume`/`Muted` + plumbing mpv) — l'app reste muette en dur, aucun contrôle de volume nulle part. |
 | UI | Icône tray + fenêtre minimale : drag & drop, grille des récents, bouton pause |
@@ -162,22 +162,46 @@ l'écart mesuré côté moteur 3D, rien n'indiquait un rendu plus rapide que l'�
 - **Écart : conversion GIF/webp → mp4 en cache.** Le décodage GIF/webp de mpv est 100 % CPU
   (webp 17 Mo mesuré à 27 %) ; aucun tuning mpv ne le ramène sous le budget. Décision : au
   premier Apply d'un `.gif`/`.webp`, conversion ffmpeg en H.264 dans
-  `%LOCALAPPDATA%\Wallflow\cache` (clé = chemin+taille+date), l'original joue pendant la
-  conversion (~20-30 s pour 17 Mo sur la machine de référence) puis bascule à chaud. Les récents
-  et `settings.json` gardent le chemin d'origine. Sans `ffmpeg.exe` ou sur échec : l'original
-  joue tel quel — le cache est une optimisation, jamais un point de défaillance. Réconciliation
+  `%LOCALAPPDATA%\Wallflow\cache` (clé = chemin+taille+date), ~~l'original joue pendant la
+  conversion~~ (~20-30 s pour 17 Mo sur la machine de référence) puis bascule à chaud. Les récents
+  et `settings.json` gardent le chemin d'origine. ~~Sans `ffmpeg.exe` ou sur échec : l'original
+  joue tel quel — le cache est une optimisation, jamais un point de défaillance.~~ Depuis le
+  2026-12-12, l'ancien fond reste affiché pendant la conversion, et sans `ffmpeg.exe` ou sur échec
+  un message d'erreur s'affiche (voir « Écart : lecteur vidéo de Windows » ci-dessous). Réconciliation
   (`WallpaperCache.PruneOrphans`) après chaque mutation des récents (ajout au-delà de la limite de
   10, retrait manuel, purge des sources supprimées au démarrage) : tout `.mp4` du dossier cache qui
   ne correspond à la clé d'aucun récent actuel est supprimé.
-- **Conséquence distribution** : le zip embarque `ffmpeg.exe` (~145 Mo build BtbN GPL, dans
-  `lib/` hors git comme libmpv — un build ≥ 7.1 est requis pour décoder le webp animé).
+- **Conséquence distribution** : le zip embarque `ffmpeg.exe` (~~~145 Mo build BtbN GPL~~ build
+  minimal de 5,6 Mo, dans `lib/` hors git — un build ≥ 7.1 est requis pour décoder le webp animé).
 - **Vignettes async** : la grille s'affiche immédiatement (placeholder = nom du fichier),
   le décodage shell (`IShellItemImageFactory`) part sur le thread pool et remplace le
   placeholder à l'arrivée — l'ouverture ne bloque plus sur les miniatures (cible < 200 ms).
 
+## Écart : lecteur vidéo de Windows à la place de libmpv (2026-12-12)
+
+libmpv est remplacé par le lecteur intégré à Windows (Media Foundation, `IMFMediaEngine`), rendu dans
+la même fenêtre hôte du WorkerW (`VideoPlayer.cs`). Raison, mesurée sur le prototype (HD 520, écran
+1366×768, mp4 H.264 1080×1920 en cover) : GPU ~30 % → ~10 %, mémoire privée 177-255 Mo →
+107-154 Mo, et `libmpv-2.dll` (117 Mo) retirée. Le budget CPU de la section Performance n'a pas été
+re-mesuré avec ce lecteur.
+
+Ce que ça change :
+
+- **Formats** : mp4 H.264 sans rien installer ; HEVC demande « Extensions vidéo HEVC » et webm
+  VP8/VP9 les extensions Web Media / VP9 (Microsoft Store) ; mkv dépend des codecs de Windows ; AV1
+  n'est pas lu.
+- **GIF / WebP** : la conversion ffmpeg en mp4 devient obligatoire (le lecteur ne les lit pas).
+  L'ancien fond reste affiché pendant la conversion ; sans `ffmpeg.exe` ou sur échec, message
+  d'erreur. Remplace « l'original joue pendant la conversion ».
+- **Images fixes** : posées comme fond d'écran Windows natif, sans lecteur actif. Le fond d'origine
+  est noté dans `settings.json` (`DesktopSnapshot`) et rendu au Retirer / Quitter.
+- **Fichier illisible** : message d'erreur et retour au fond précédent.
+- `ffmpeg.exe` est le seul binaire natif hors git restant (`lib/`).
+
 ## Points de vigilance connus
 
 - **WorkerW** : technique non documentée par Microsoft (SendMessage 0x052C sur Progman) — peut casser sur une mise à jour Windows. Référence d'implémentation : code source de Lively Wallpaper.
-- **Poids** : `mpv-2.dll` pèse ~50-70 Mo → le zip portable fera ~60-80 Mo. Accepté (pas de positionnement « léger »).
+- **Poids** : ~~`mpv-2.dll` pèse ~50-70 Mo → le zip portable fera ~60-80 Mo.~~ libmpv retirée (2026-12-12) ; seul `ffmpeg.exe` (build minimal, 5,6 Mo) reste embarqué comme binaire natif.
+- **Codecs** : HEVC, VP8 et VP9 dépendent d'extensions Windows absentes de certaines installations ; les éditions N de Windows n'ont pas Media Foundation.
 - **SmartScreen** : binaire non signé → avertissement au premier lancement. Accepté pour la v1.
 - **Portable + auto-start** : si l'utilisateur déplace le dossier, la clé `Run` pointe dans le vide → l'app réécrit sa clé à chaque lancement.

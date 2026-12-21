@@ -3,6 +3,10 @@
 Les numéros de ligne cités sont ceux du code au moment de l'audit (2026-11-15) ; les statuts
 datés du 2026-11-28 ont été ajoutés après coup.
 
+Mise à jour du 2026-12-12 : libmpv est remplacé par le lecteur vidéo de Windows (Media Foundation,
+`VideoPlayer.cs`). Le schéma, les tableaux et les dépendances ci-dessous le reflètent ; les mesures
+et les pistes écartées qui citent mpv sont gardées comme historique.
+
 Audit mené avec le skill `architecte` (mode AUDITER). Le détail des flux reste dans
 [ARCHITECTURE-TECHNIQUE.md](./ARCHITECTURE-TECHNIQUE.md) ; ce fichier ne garde que l'audit.
 
@@ -17,9 +21,10 @@ Pas de trafic : `capacite.py` ne s'applique pas. Ce qui compte, déjà mesuré d
 | Grandeur | Valeur | Source |
 |---|---|---|
 | Taille du code applicatif | ~2 200 lignes C#, 15 fichiers | `src/Wallflow/` |
-| GPU moyen, mp4 1080p, HD 520 | 29,5 % (51,6 % avant `cscale=bilinear`) | `tools/baseline-results.csv`, #27 |
+| GPU moyen, mp4 1080p, HD 520 | libmpv (jusqu'au 2026-12-12) : 29,5 % (51,6 % avant `cscale=bilinear`) | `tools/baseline-results.csv`, #27 |
+| GPU / mémoire privée, mp4 H.264 1080×1920 | ~30 % → ~10 % ; 177-255 → 107-154 Mo (prototype Media Foundation) | `specs/lecteur-media-foundation/prd.md` |
 | CPU décodage GIF/WebP natif vs mp4 converti | ~27 % vs ~7 % | `WallpaperCache.cs:7-15` |
-| Recompilation shaders sur `Resync()` | ~400 ms | `docs/research/mpv-persistent-context-feasibility.md` |
+| Recompilation shaders sur `Resync()` (libmpv, sans objet depuis le 2026-12-12) | ~400 ms | `docs/research/mpv-persistent-context-feasibility.md` |
 | Gel du thread UI à la création d'un hôte | 120 ms par écran, 360 ms par écran au pire | `WallpaperHost.cs:105-131` (calcul sur le code, non mesuré) |
 | Pire cas de bureau noir après perte des hôtes | 30 s (watchdog) | `PlayerManager.cs:33` |
 | Données persistées | 1 `settings.json`, 10 récents max, ≤ 10 mp4 en cache | `AppService.cs:163`, `WallpaperCache.cs:107` |
@@ -31,7 +36,7 @@ flowchart LR
   Tray[App.xaml.cs<br/>tray, mutex, signal Show] --> Svc[AppService<br/>seul état mutable]
   Win[MainWindow] --> Svc
   Svc -->|Load / Pause / Settings| PM[PlayerManager<br/>1 player par écran, watchdog 30 s]
-  PM --> Mpv[MpvPlayer ×N<br/>libmpv, thread d'événements]
+  PM --> Video[VideoPlayer ×N<br/>Media Foundation, IMFMediaEngine]
   PM --> Host[WallpaperHost<br/>WorkerW Win32 + COM IDesktopWallpaper]
   Svc -->|ConvertAsync, thread pool| Cache[WallpaperCache<br/>ffmpeg.exe]
   Svc --> Set[(settings.json<br/>écriture atomique)]
@@ -44,7 +49,7 @@ flowchart LR
 |---|---|
 | Tray / fenêtre → AppService | `App.xaml.cs:71-87`, `MainWindow.xaml.cs:23-43` |
 | AppService → PlayerManager | `AppService.cs:150`, `:267-268`, `:261` |
-| PlayerManager → MpvPlayer / WallpaperHost | `PlayerManager.cs:136-142` |
+| PlayerManager → VideoPlayer / WallpaperHost | `PlayerManager.cs:136-142` |
 | AppService → WallpaperCache | `AppService.cs:149-159` |
 | AppService → settings.json | `Settings.cs:50-76` |
 | ActivityMonitor → AppService | `AppService.cs:66-67` |
@@ -55,11 +60,11 @@ Points de passage obligés de l'audit :
 
 - **Versionnement et sauvegarde des données** : `settings.json` n'a ni numéro de schéma ni copie
   de secours. Perte possible : 10 récents et 6 réglages, recréés en une minute. Acceptable.
-- **Dépendances hors dépôt** : `lib/libmpv-2.dll` et `lib/ffmpeg.exe` (sans hash, voir
-  `securite-a-implementer.md` §1), message non documenté `0x052C` à Progman
+- **Dépendances hors dépôt** : `lib/ffmpeg.exe` (sans hash, voir
+  `securite-a-implementer.md` §1), Media Foundation et les extensions de codecs de Windows, message non documenté `0x052C` à Progman
   (`WallpaperHost.cs:58`), COM `IDesktopWallpaper`, `schtasks.exe`.
 - **Erreurs des appels externes** : tous en best-effort et journalisés (ffmpeg avec timeout
-  120 s, COM, mpv via `playback-error` et logs `error`). L'échec d'écriture de `settings.json`
+  120 s, COM, lecteur vidéo via l'événement `Error` de `IMFMediaEngine`). L'échec d'écriture de `settings.json`
   n'était visible que dans le log ; depuis le 2026-11-28, la fenêtre l'affiche aussi (douleur n°3).
 - **État écrit et jamais relu** : aucun. Les 8 propriétés de `Settings` et les champs d'état
   d'`AppService` et de `PlayerManager` sont tous relus.

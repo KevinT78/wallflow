@@ -9,7 +9,7 @@
 ## En une phrase
 
 Wallflow permet à un **Utilisateur** Windows de transformer n'importe quel GIF, WebP animé, vidéo ou
-image en **wallpaper** (fond d'écran) animé, d'un simple glisser-déposer — l'application vit dans la
+image en **wallpaper** (fond d'écran), animé ou fixe, d'un simple glisser-déposer — l'application vit dans la
 zone de notification, se met en **pause auto** (débrayable) dès qu'un jeu passe en plein écran,
 qu'une fenêtre est maximisée, que la session est verrouillée ou que le PC est sur batterie, et
 restaure le wallpaper à chaque démarrage de Windows.
@@ -29,7 +29,8 @@ mindmap
       GIF, WebP animé, vidéo, image
       Même wallpaper sur tous les écrans
       Coupe le diaporama Windows le temps de l'affichage (anti-flicker)
-      Un fichier illisible → bulle d'erreur, rien n'est changé
+      Une image fixe devient le fond Windows
+      Un fichier illisible → bulle d'erreur, retour au fond précédent
     🕘 Récents
       Grille des 10 derniers, en héros de la fenêtre
       Un clic pour ré-appliquer
@@ -70,7 +71,7 @@ travaille seul en arrière-plan.
 
 ```mermaid
 flowchart TD
-    A[L'utilisateur ouvre Wallflow] --> B[Il dépose un GIF ou une vidéo dans la fenêtre]
+    A[L'utilisateur ouvre Wallflow] --> B[Il dépose un GIF, une vidéo ou une image dans la fenêtre]
     B --> C[Le fichier devient le fond d'écran, sur tous les écrans]
     C --> D[La fenêtre se ferme, Wallflow reste dans la zone de notification]
     D --> E{"Plein écran, fenêtre maximisée,<br/>session verrouillée ou PC sur batterie ?"}
@@ -120,11 +121,16 @@ graph LR
 ## L'architecture, en bref
 
 Wallflow est une application de bureau autonome : pas de serveur, pas de compte, pas de connexion
-internet. Elle glisse sa propre fenêtre d'affichage *derrière* les icônes du bureau — le fond
-d'écran natif de Windows n'est jamais remplacé, seulement recouvert — et confie la lecture des
-fichiers à mpv, un lecteur multimédia open source réputé, embarqué dans l'application. Quand on
-retire le fond ou qu'on quitte, l'application redemande à Windows de repeindre ce fond natif, pour
-qu'il réapparaisse intact.
+internet. Pour une animation, elle glisse sa propre fenêtre d'affichage *derrière* les icônes du
+bureau — le fond d'écran natif de Windows n'est pas remplacé, seulement recouvert — et confie la
+lecture au lecteur vidéo intégré à Windows. Une image fixe est posée directement comme fond d'écran
+Windows, sans lecteur. Quand on retire le fond ou qu'on quitte, l'application rend le fond
+d'origine et demande à Windows de le repeindre, pour qu'il réapparaisse intact.
+
+Formats lus : vidéos mp4 (H.264 ; HEVC avec « Extensions vidéo HEVC » du Microsoft Store), webm
+(VP8/VP9, avec les extensions Web Media / VP9 du Store), mkv selon les codecs présents dans
+Windows, GIF et WebP animés, images jpg, png et bmp. AV1 n'est pas lu. Un fichier que Windows ne
+sait pas lire affiche un message d'erreur et le fond précédent revient.
 
 Cas particulier : si le fond natif de Windows est réglé en **diaporama** (un dossier d'images qui
 défilent), Wallflow le met en pause tant qu'un wallpaper est actif — sinon l'image du diaporama
@@ -135,16 +141,15 @@ pause — le clignotement ne revient pas sans qu'on ait à redémarrer l'applica
 Le diaporama est remis exactement comme il était — mêmes images, même intervalle — dès qu'on retire
 le fond ou qu'on quitte.
 
-Pour que l'animation ne pèse presque rien sur le PC, les GIF et WebP animés — coûteux à décoder —
-sont convertis une seule fois, en arrière-plan, en vidéo légère : l'original s'affiche tout de
-suite, la version économe prend le relais dès qu'elle est prête, et les fois suivantes elle démarre
-directement. Rien ne change pour l'utilisateur : ses fichiers d'origine restent intacts et ce sont
+Le lecteur de Windows ne lit pas les GIF ni les WebP animés : ils sont convertis une seule fois, en
+arrière-plan, en vidéo. L'ancien fond reste affiché pendant la conversion, l'animation prend le
+relais dès qu'elle est prête, et les fois suivantes elle démarre directement. Rien ne change pour l'utilisateur : ses fichiers d'origine restent intacts et ce sont
 eux qu'il voit dans les récents.
 
 ```mermaid
 flowchart LR
     A["Fenêtre + icône<br/>de notification"] --> B["Cœur de l'application"]
-    B --> C["Lecteur mpv<br/>(un par écran)"]
+    B --> C["Lecteur vidéo de Windows<br/>(un par écran)"]
     C --> D["Bureau Windows<br/>(derrière les icônes)"]
     B -.->|sauvegarde locale| E["Réglages + récents<br/>(fichier sur le PC)"]
 ```
@@ -153,6 +158,6 @@ flowchart LR
 |--------|------|
 | Fenêtre + icône de notification | Le seul point de contact : déposer un fichier, revoir les récents, mettre en pause. |
 | Cœur de l'application | Décide quoi jouer et quand se mettre en pause ; surveille plein écran, fenêtre maximisée, verrou de session et batterie (débrayable). |
-| Lecteur mpv | Décode et affiche tous les formats (GIF, WebP, vidéo, image), toujours sans son, selon les réglages de lecture (cadrage, boucle, vitesse). |
-| Convertisseur | Transforme une fois pour toutes les GIF/WebP animés en vidéo économe, en arrière-plan — l'animation devient quasi invisible dans la consommation du PC. |
-| Sauvegarde locale | Un petit fichier sur le PC : wallpaper courant, récents, réglages. Rien ne quitte la machine. |
+| Lecteur vidéo de Windows | Décode et affiche les vidéos (et les GIF/WebP convertis), toujours sans son, selon les réglages de lecture (cadrage, boucle, vitesse). Les images fixes passent par le fond d'écran Windows. |
+| Convertisseur | Transforme une fois pour toutes les GIF/WebP animés en vidéo, en arrière-plan, pour que le lecteur de Windows puisse les lire. |
+| Sauvegarde locale | Un petit fichier sur le PC : wallpaper courant, récents, réglages, fond d'origine à rendre. Rien ne quitte la machine. |
