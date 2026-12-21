@@ -65,9 +65,12 @@ public class VideoPlayerTests
 
     [Theory]
     [InlineData("mp4-1080p-reference.mp4")]
+    public void Load_ShowsAFirstFrame(string file) => WithPlayer(player => LoadAndWaitFirstFrame(player, file));
+
+    [TheoryNeedsStoreCodecs]
     [InlineData("hevc-reference.mp4")]
     [InlineData("vp9-reference.webm")]
-    public void Load_ShowsAFirstFrame(string file) => WithPlayer(player => LoadAndWaitFirstFrame(player, file));
+    public void Load_ShowsAFirstFrame_WithStoreCodecs(string file) => WithPlayer(player => LoadAndWaitFirstFrame(player, file));
 
     [Fact]
     public void Load_UnreadableFile_ReportsPlaybackError_AndTheSamePlayerStillPlays() => WithPlayer(player =>
@@ -106,7 +109,7 @@ public class VideoPlayerTests
 
     // Mesurée dans le premier passage de la vidéo (10 s). Une demande à 4× joue à 2× : au-delà,
     // le moteur de Windows reboucle avant la fin puis peut rester figé.
-    [Theory]
+    [TheoryNeedsStoreCodecs]   // charge un fichier VP9
     [InlineData(0.25, 0.25, 4)]
     [InlineData(2.0, 2.0, 4)]
     [InlineData(4.0, 2.0, 4)]
