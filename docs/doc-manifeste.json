@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "livrables": [
+    {
+      "fichier": "CONTEXT.md",
+      "nature": "derivee",
+      "public": "tous",
+      "format": [
+        "md"
+      ],
+      "watermark": "676a08e749457c271a1c099c2e4f9ca820583f5a"
+    },
+    {
+      "fichier": "docs/VUE-PRODUIT.md",
+      "nature": "derivee",
+      "public": "metier",
+      "format": [
+        "md"
+      ],
+      "watermark": "676a08e749457c271a1c099c2e4f9ca820583f5a"
+    },
+    {
+      "fichier": "docs/ARCHITECTURE-TECHNIQUE.md",
+      "nature": "derivee",
+      "public": "technique",
+      "format": [
+        "md"
+      ],
+      "watermark": "676a08e749457c271a1c099c2e4f9ca820583f5a"
+    }
+  ]
+}

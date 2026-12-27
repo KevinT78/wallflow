@@ -18,10 +18,11 @@ Les vidéos sont lues par le lecteur intégré à Windows (Media Foundation).
 | mp4 HEVC | « Extensions vidéo HEVC » (Microsoft Store) |
 | webm VP8 / VP9 | extensions « Web Media » / « VP9 » (Microsoft Store) |
 | mkv | selon les codecs présents dans Windows |
-| GIF, WebP | convertis une fois en mp4 par ffmpeg ; l'ancien fond reste affiché pendant la conversion |
+| GIF, WebP | convertis en mp4 par ffmpeg, copie gardée tant que le fichier ne change pas et reste dans les récents ; l'ancien fond reste affiché pendant la conversion |
 | jpg, jpeg, png, bmp | posés comme fond d'écran Windows ; le fond d'origine est rendu au Retirer / Quitter |
 
-AV1 n'est pas lu. Un fichier illisible affiche un message d'erreur et le fond précédent revient.
+AV1 n'est pas lu. Un fichier illisible affiche un message d'erreur dans la fenêtre, si elle est ouverte, et le fond
+précédent revient.
 
 ## Mise en place
 
