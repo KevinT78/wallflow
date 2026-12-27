@@ -172,7 +172,8 @@ l'écart mesuré côté moteur 3D, rien n'indiquait un rendu plus rapide que l'�
   10, retrait manuel, purge des sources supprimées au démarrage) : tout `.mp4` du dossier cache qui
   ne correspond à la clé d'aucun récent actuel est supprimé.
 - **Conséquence distribution** : le zip embarque `ffmpeg.exe` (~~~145 Mo build BtbN GPL~~ build
-  minimal de 5,6 Mo, dans `lib/` hors git — un build ≥ 7.1 est requis pour décoder le webp animé).
+  minimal de 5,6 Mo, dans `lib/` hors git — décoder le webp animé demande une release ≥ 9.0, ou le commit épinglé par
+  `tools/build-ffmpeg-min.sh`, qui s'annonce 8.0.git).
 - **Vignettes async** : la grille s'affiche immédiatement (placeholder = nom du fichier),
   le décodage shell (`IShellItemImageFactory`) part sur le thread pool et remplace le
   placeholder à l'arrivée — l'ouverture ne bloque plus sur les miniatures (cible < 200 ms).

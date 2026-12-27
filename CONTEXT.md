@@ -9,8 +9,8 @@ Ce fichier est un glossaire — le vocabulaire canonique du domaine, rien d'autr
 > **Vue produit** : [docs/VUE-PRODUIT.md](./docs/VUE-PRODUIT.md) · **Architecture technique** :
 > [docs/ARCHITECTURE-TECHNIQUE.md](./docs/ARCHITECTURE-TECHNIQUE.md) · **Décisions produit** :
 > [DESIGN.md](./DESIGN.md).
-> _Généré au commit `e5a5e92` (2026-09-13)._
-<!-- doc-provenance: commit=e5a5e92 generated=2026-09-13 -->
+> _Généré au commit `676a08e` (2026-12-21)._
+<!-- doc-provenance: commit=676a08e generated=2026-12-21 -->
 
 ## Langage
 
@@ -27,8 +27,9 @@ _Avoid_: user, client
 Le fichier média appliqué en fond d'écran : GIF, WebP animé, mp4/webm/mkv ou image fixe (jpg, png,
 bmp). Un seul `Wallpaper` actif à la fois, affiché à l'identique sur tous les écrans, selon les
 `Réglages de lecture` courants (par défaut : en boucle, muet, cadré « cover », vitesse normale ; une
-image fixe ne suit que le cadrage). Un fichier que Windows ne sait pas lire est signalé et le
-`Wallpaper` précédent revient. C'est le dernier appliqué qui est restauré au démarrage de Windows.
+image fixe ne suit que le cadrage). Un fichier que Windows ne sait pas lire est signalé dans la
+fenêtre, si elle est ouverte, et le `Wallpaper` précédent revient. C'est le dernier appliqué qui est restauré au démarrage de Windows, si
+« Démarrer avec Windows » est activé.
 _Avoid_: fond d'écran animé vs statique (pas de distinction dans le produit : même objet), thème,
 skin
 
@@ -52,9 +53,10 @@ que par l'`Utilisateur`.
 _Avoid_: stop (la lecture reprend où elle en était, rien n'est déchargé)
 
 **Pause auto** :
-Arrêt de la lecture décidé par l'application quand une app est en plein écran ou en fenêtre
-maximisée, que la session est verrouillée, ou que le PC est sur batterie / économie d'énergie. Se
-lève seule quand la condition disparaît. Débrayable (toggle Réglages, `AutoPauseEnabled`) —
+Arrêt de la lecture décidé par l'application quand la fenêtre active est en plein écran ou
+maximisée, que la session est verrouillée, ou que le PC est sur batterie ou en économie d'énergie
+(jamais détectée sous Windows 10 ; sous Windows 11, non vérifié). Elle
+touche tous les écrans à la fois et se lève seule quand la condition disparaît. Débrayable (toggle Réglages, `AutoPauseEnabled`) —
 désactivée, aucune de ces conditions ne met en pause.
 
 **Retirer le fond d'écran** :
@@ -84,7 +86,8 @@ Le réglage natif de Windows qui fait défiler périodiquement un dossier d'imag
 n'a aucune notion de diaporama (un seul `Wallpaper` actif à la fois). Tant qu'un `Wallpaper` Wallflow
 est actif, Wallflow coupe ce diaporama pour supprimer son tick périodique — qui repeignait l'écran
 par-dessus le `Wallpaper` (flicker) — puis le restaure à l'identique au `Retirer le fond d'écran` ou
-au `Quitter`.
+au `Quitter`. Si son dossier d'images est alors introuvable, Wallflow pose une image fixe de secours
+s'il en trouve une, et un message l'explique (sauf à la fermeture de la session Windows).
 _Avoid_: slideshow, diaporama (sans « Windows » — ce n'est pas une fonction de Wallflow)
 
 ### Faux-amis à ne pas confondre

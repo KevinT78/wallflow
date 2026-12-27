@@ -4,8 +4,8 @@
 > Vue produit : [VUE-PRODUIT.md](./VUE-PRODUIT.md) · Glossaire : [../CONTEXT.md](../CONTEXT.md) ·
 > Décisions produit : [../DESIGN.md](../DESIGN.md).
 > Les diagrammes ci-dessous sont en **Mermaid** : ils s'affichent directement sur GitHub.
-> _Mis à jour le 2026-12-12 sur la branche `feat/lecteur-media-foundation` (base `e804537`, lecteur Media Foundation)._
-<!-- doc-provenance: commit=e804537 branch=feat/lecteur-media-foundation updated=2026-12-12 -->
+> _Généré au commit `676a08e` (2026-12-21)._
+<!-- doc-provenance: commit=676a08e generated=2026-12-21 -->
 
 ## Stack
 
@@ -18,10 +18,10 @@
 | UI tray | H.NotifyIcon.Wpf 2.3.0 : icône de marque + badge lecture/pause dessinés en mémoire (GDI+, palette Vermillon), tooltip = wallpaper actif, thème natif Fluent/Dark intouché, efficiency mode off | `App.xaml.cs` (`BuildTray`, `BuildBrandBitmap`, `BuildStateIcon`) |
 | Fenêtre | WPF-UI 4.3.0 : `FluentWindow` backdrop `None`, habillage **Vermillon** (palette crème/encre/vermillon, ombres dures, coins carrés, titres en `Shippori Mincho` embarquée) scopé à `MainWindow.Resources` — le thème `ui:ThemesDictionary Theme="Dark"` reste global (App.xaml) pour que le tray natif ne soit pas affecté ; redimensionnable, grille des `Récents` en héros, barre du bas à 2 contrôles (Play/Pause, `Flyout` réglages), `SnackbarPresenter` pour les erreurs, icônes `SymbolIcon` (Segoe Fluent) | `MainWindow.xaml(.cs)`, `src/Wallflow/Resources/Vermillon.xaml` |
 | Vignettes | API shell `IShellItemImageFactory`, décodage **asynchrone** (thread pool + Dispatcher) | `Thumbnail.cs`, `MainWindow.BuildThumb` |
-| Conversion | ffmpeg.exe embarqué (build ≥ 7.1 requis pour le webp animé, `lib/` hors git) : GIF/webp → mp4 H.264 en cache, le lecteur de Windows ne lisant pas ces formats | `WallpaperCache.cs` |
+| Conversion | ffmpeg.exe embarqué (webp animé : release ≥ 9.0, ou le commit épinglé par `tools/build-ffmpeg-min.sh`, qui s'annonce 8.0.git ; `lib/` hors git) : GIF/webp → mp4 H.264 en cache, le lecteur de Windows ne lisant pas ces formats | `WallpaperCache.cs` |
 | Persistance | `System.Text.Json`, écriture atomique (tmp + `File.Move` overwrite) | `%LOCALAPPDATA%\Wallflow\settings.json` |
 | Journalisation | `Log.cs` : fichier texte rotatif par jour (append verrouillé, ne jette jamais), purgé au-delà de 14 jours au démarrage (`PruneOldLogs`) | `%LOCALAPPDATA%\Wallflow\logs\wallflow-YYYYMMDD.log` |
-| Tests | xunit, mock manuel de `IPlayerManager` ; **parallélisation désactivée** (statiques d'isolation globales au process) ; isolation du réel via `TestIsolation` : `Settings.DirOverride` (settings.json), `AppService.SkipRunKey` (clé registre `Run`), `WallpaperCache.Disabled` (pas de spawn ffmpeg), `Log.Enabled`, `ActivityMonitor.Disabled` ; **garde structurelle** au chargement de l'assemblage de test (`TestAssemblyState` module initializer) — le vrai log/settings/clé Run ne sont jamais touchés, même si un test oublie `TestIsolation` | `tests/Wallflow.Tests/` |
+| Tests | xunit, mock manuel de `IPlayerManager` ; **parallélisation désactivée** (statiques d'isolation globales au process) ; isolation du réel via `TestIsolation` : `Settings.DirOverride` (settings.json), `AppService.SkipRunKey` (clé registre `Run`), `WallpaperCache.Disabled` (pas de spawn ffmpeg), `WallpaperCache.DirOverride` (dossier de cache), `Log.Enabled`, `ActivityMonitor.Disabled` ; **garde structurelle** au chargement de l'assemblage de test (`TestAssemblyState` module initializer) — le vrai log, le cache et la clé Run ne sont jamais touchés, même si un test oublie `TestIsolation` ; le vrai `settings.json`, lui, n'est protégé que par `TestIsolation` ; lancés par GitHub Actions à chaque PR et à chaque push sur `master` | `tests/Wallflow.Tests/`, `.github/workflows/tests.yml` |
 
 Formats acceptés (`AppService.SupportedExtensions`) : `.gif .webp .mp4 .webm .mkv .png .jpg .jpeg .bmp`.
 La lecture dépend de Windows :
@@ -53,7 +53,8 @@ Corollaires visuels : `WindowBackdropType="None"` (remplace `Mica`, incompatible
 opaque crème), coins carrés forcés par un `Style` `CornerRadius="0"` sur `ui:Button` (scopé à
 `MainWindow.Resources`), ombres portées dures via un `DropShadowEffect` `BlurRadius="0"`. Titres en
 `Shippori Mincho` (police réelle embarquée en `Resource` MSBuild, `src/Wallflow/Fonts/`, référencée
-par fragment `./Fonts/#Shippori Mincho` — pas de fallback système si le fichier manque).
+par l'URI absolue `pack://application:,,,/wallflow;component/Fonts/#Shippori Mincho` — un chemin relatif
+serait cherché depuis `Resources/`, où la police n'est pas).
 Le fichier est réduit aux glyphes latins (8 Mo → 70 Ko). Un titre qui sort de Latin-1 se régénère
 depuis la police d'origine (Google Fonts) :
 `pyftsubset ShipporiMincho-Bold.ttf --unicodes="U+0020-007E,U+00A0-00FF,U+0152-0153,U+0178,U+2018-201E,U+2026,U+20AC" --layout-features='*'`.
@@ -72,18 +73,18 @@ classDiagram
         PauseAll()
         ResumeAll()
         ApplySettings(settings)
-        ApplyPlaybackSettings(settings)
         Rebuild()
         Resync()
         ResyncLight()
         Clear()
         Dispose()
         CaptureDesktop() DesktopSnapshot?
-        RestoreSnapshot(snapshot)
+        RestoreSnapshot(snapshot) bool
         PauseSlideshowIfActive() SlideshowSnapshot?
-        ResumeSlideshow(snapshot)
+        ResumeSlideshow(snapshot) bool
+        ShowFallbackWallpaper() string?
         EnsureSlideshowPaused() bool
-        IsSlideshowCut() bool  // mode 2 et statut 0x0 : coupé, ni relancé ni remplacé par une image
+        IsSlideshowCut() bool  // mode 2 sans le bit 0x1 : coupé, ni relancé ni remplacé par une image
     }
     class AppService {
         Settings settings
@@ -92,6 +93,8 @@ classDiagram
         bool wallpaperActive
         string? ActiveWallpaper
         +event Action<string>? PlaybackError
+        +event Action? SettingsSaveFailed
+        +event Action<string>? SlideshowRestoreFailed
         Apply(path)
         ApplyPlaybackSettings(bool save = true)
         RemoveWallpaper()
@@ -104,9 +107,9 @@ classDiagram
         static GridKey(recents, active)
     }
     class PlayerManager {
-        VideoPlayer[] players
+        Entry[] entries  // hôte + lecteur, un par écran
         Settings settings
-        DispatcherTimer toutes les 30 s   // watchdog : hosts perdus (y compris _entries vidé) → recréation
+        DispatcherTimer 1 s après le Load d'une vidéo, puis 30 s   // watchdog : hosts perdus (y compris _entries vidé) → recréation
     }
     class VideoPlayer {
         IntPtr hwnd
@@ -122,17 +125,18 @@ classDiagram
         Dispose()  // IMFMediaEngine.Shutdown()
     }
     class WallpaperHost {
-        CreateHostFor(screen) IntPtr  // retry tant que le host ne survit pas au shell
+        CreateHostFor(screen) IntPtr  // 3 essais au plus, puis exception
         HostsAlive(hosts) bool        // vivants ET enfants du WorkerW courant
         RestoreDesktop()
         CaptureDesktop() DesktopSnapshot?
         ShowImage(path, fit) bool
         SetImageFit(fit)
-        RestoreSnapshot(snapshot)
+        RestoreSnapshot(snapshot) bool
         ReadSlideshow() (mode, statut)  // lu tel quel ; la décision de couper vit dans PlayerManager
         CutSlideshow() SlideshowSnapshot?
         StopSlideshow() bool
-        ResumeSlideshow(snapshot)
+        ResumeSlideshow(snapshot) bool
+        ApplyFallbackWallpaper() string?
     }
     class DesktopSnapshot {
         <<record>>
@@ -199,12 +203,15 @@ classDiagram
     AppService ..> Log : journalise
 ```
 
-Frontières (décision figée) : tout le WinAPI **et le COM `IDesktopWallpaper`** (diaporama natif) sont
-confinés dans `WallpaperHost` + `ActivityMonitor`, tout Media Foundation dans `VideoPlayer`. `AppService` et
-`PlayerManager` sont du .NET pur, testables sans écran — l'orchestration du diaporama vit dans
-`AppService` (transitions), pas dans le code COM ; `PlayerManager` ne fait que déléguer à
-`WallpaperHost`. Un seul seam de DI : `AppService` reçoit un `IPlayerManager` (interface extraite pour les
-tests, mock dans `tests/Wallflow.Tests/`) ; le reste est instancié en concret.
+Frontières (décision figée) : le WinAPI du bureau et de l'activité **et le COM `IDesktopWallpaper`**
+(diaporama natif) sont confinés dans `WallpaperHost` + `ActivityMonitor`, tout Media Foundation dans
+`VideoPlayer`. Trois appels ponctuels restent chez leur utilisateur : vignettes (`Thumbnail`), icône du tray
+(`App`), taille et existence de l'hôte (`VideoPlayer`). `AppService` et `PlayerManager` n'ont aucun P/Invoke
+et se testent sans écran — l'orchestration du diaporama vit dans `AppService` (transitions), pas dans le
+code COM ; `PlayerManager` décide de la coupure sur l'état lu, des nouveaux essais et de la surveillance
+des hôtes. Deux seams de DI : `AppService` reçoit un `IPlayerManager` (mock dans `tests/Wallflow.Tests/`),
+`PlayerManager` un `PlayerPlatform` (la plupart de ses appels au vrai bureau ; capture et restauration du
+fond, relance du diaporama et image de secours appellent `WallpaperHost` directement) ; le reste est instancié en concret.
 
 ## Cycle de vie de la lecture
 
@@ -226,7 +233,8 @@ stateDiagram-v2
     Playing --> PausedAuto : ActivityMonitor détecte plein écran, fenêtre maximisée, session verrouillée, batterie ou économie d'énergie (et AutoPauseEnabled)
     PausedAuto --> Playing : la condition disparaît, ou AutoPauseEnabled désactivé pendant la pause
     Playing --> PausedManual : Utilisateur clique Pause
-    PausedManual --> Playing : Utilisateur clique Reprendre
+    PausedManual --> Playing : Utilisateur clique Reprendre, sans pause auto en cours
+    PausedManual --> PausedAuto : Utilisateur clique Reprendre pendant une pause auto
     PausedAuto --> PausedManual : Utilisateur clique Pause pendant une pause auto
     note right of PausedManual
         manualPause et autoPause sont deux booléens distincts.
@@ -249,20 +257,22 @@ flowchart TD
     C -->|non| D["Snackbar d'erreur, état inchangé"]
     C -->|oui| T{"Diaporama pas encore coupé et<br/>fichier affichable tout de suite ?"}
     T -->|oui| S["PauseSlideshowIfActive()<br/>s'il défile (statut 0x3) : capture puis coupe le diaporama Windows"]
-    T -->|non| E
-    S --> M{"Image fixe et aucun<br/>DesktopSnapshot ?"}
+    T -->|non| M
+    S --> M{"Image fixe, aucun DesktopSnapshot et pas déjà<br/>une image de Wallflow à l'écran ?"}
     M -->|oui| N["CaptureDesktop()<br/>écrit dans settings.json AVANT de remplacer le fond"]
-    M -->|non| E
-    N --> E["PlayerManager.Load<br/>vidéo → VideoPlayer, image → fond Windows<br/>(GIF/WebP : version cache)"]
+    M -->|non| K{"GIF / WebP pas encore en cache ?"}
+    N --> K
+    K -->|non| E["PlayerManager.Load<br/>vidéo → VideoPlayer, image → fond Windows<br/>(GIF/WebP : version cache)"]
     E --> F["Ajout en tête des recents (max 10, dédupliqué)"]
     F --> G["Écriture settings.json"]
-    E -.->|.gif / .webp pas encore en cache| H["WallpaperCache.ConvertAsync<br/>ffmpeg → mp4 H.264 en fond<br/>l'ancien fond reste affiché"]
+    K -->|oui| H["WallpaperCache.ConvertAsync<br/>ffmpeg → mp4 H.264 en fond<br/>l'ancien fond reste affiché"]
+    H --> F
     H -.->|si toujours le wallpaper actif| I["Coupe le diaporama (pas fait plus tôt :<br/>le bureau resterait noir) puis Load du mp4"]
 ```
 
 La conversion (`WallpaperCache`, clé de cache = chemin + taille + date dans
 `%LOCALAPPDATA%\Wallflow\cache`) existe parce que le lecteur de Windows ne lit ni les GIF ni les
-WebP. Pendant la conversion, l'ancien fond reste affiché (le diaporama Windows continue de tourner) ; les `recents` et `settings.json` gardent
+WebP. Pendant la conversion, l'ancien fond reste affiché (le diaporama Windows continue de tourner, s'il n'était pas déjà coupé) ; les `recents` et `settings.json` gardent
 toujours le **chemin d'origine**. Sans `ffmpeg.exe` ou sur échec ffmpeg, message d'erreur et retour
 au fond précédent. Le test
 « toujours actif » se fait dans le lambda dispatché sur le thread UI (un Apply intercalé ne doit
@@ -271,11 +281,12 @@ dont la clé ne correspond à aucun récent actuel ; appelé après chaque mutat
 sortir un wallpaper des récents (éviction au-delà de la limite de 10, retrait manuel, purge des
 sources supprimées au démarrage) — le dossier de cache ne grossit pas indéfiniment. Le process
 ffmpeg est borné (`WaitForExit(120_000)` puis `Kill(entireProcessTree: true)` au dépassement — un
-ffmpeg parti en boucle sur un fichier corrompu ne survit plus à la fermeture de Wallflow) et son
+ffmpeg parti en boucle sur un fichier corrompu est donc tué au bout de 2 minutes, mais seulement tant que
+Wallflow tourne : quitter avant ne l'arrête pas) et son
 stderr (`-loglevel error`) est lu **avant** `WaitForExit` pour éviter un deadlock de pipe, puis
 loggé sur échec. `WallpaperCache.PruneStaleTmp()` complète `PruneOrphans` : tout `.tmp.mp4` présent
-**au démarrage** est forcément un déchet d'un kill précédent (aucune conversion ne peut être en
-cours à l'instant où le process vient de naître) — appelé une seule fois depuis le constructeur
+**au démarrage** est traité comme un déchet d'un kill précédent (ce process n'a encore lancé aucune
+conversion) — appelé une seule fois depuis le constructeur
 d'`AppService`, comme `Log.PruneOldLogs()` pour les logs quotidiens (jamais purgés jusqu'ici malgré
 la mention « rotatif »).
 
@@ -284,9 +295,13 @@ frontière de confiance du produit : tout le reste est local et mono-utilisateur
 
 Un fichier illisible (événement `Error` de `IMFMediaEngine`, image refusée par Windows, conversion
 ratée) n'est connu qu'après le retour d'`Apply`. Pour une vidéo, `PlayerManager` recrée d'abord les
-lecteurs une fois (erreur passagère). `AppService.OnPlaybackError` ré-applique alors le
+lecteurs une fois (erreur passagère). Une vidéo qui ne donne aucune image 10 s après son chargement
+(`FirstFrameTimeout`) est traitée comme une erreur de lecture : même nouvel essai, puis même retour.
+`AppService.OnPlaybackError` ré-applique alors le
 wallpaper précédent (ou retire le fond s'il n'y en avait pas), puis remonte le message jusqu'à la
-Snackbar. `LastWallpaper` revient à l'ancien ; le fichier fautif reste dans les `Récents`.
+Snackbar, visible seulement si la fenêtre est ouverte. `LastWallpaper` revient à l'ancien ; le fichier
+fautif reste dans les `Récents`. Exception : ré-appliquer le fichier déjà actif ne laisse aucun précédent où
+revenir, il reste donc le wallpaper courant même en échec.
 
 ### Retirer le fond d'écran / Quitter (Restauration du bureau)
 
@@ -300,7 +315,8 @@ captures/s). Avec un diaporama à relancer, 1 à 3 captures grises dispersées r
 de Windows. Si une image fixe avait remplacé ce fond, `RestoreSnapshot` remet ensuite celui d'origine
 (chemin, position, image par écran), noté dans `Settings.DesktopSnapshot` : l'image d'origine, puis la
 copie faite à la capture si l'original a disparu **ou si Windows le refuse** (OneDrive hors connexion,
-`DesktopSnapshot.Restore`). La note est oubliée après cet essai, rendue ou non : un refus veut dire que
+`DesktopSnapshot.Restore`). Si les écrans avaient des images différentes, chacune est d'abord reposée telle
+que notée, sans contrôle ni copie ; la règle ci-dessus ne joue que si cette pose échoue. La note est oubliée après cet essai, rendue ou non : un refus veut dire que
 Windows n'a repris ni l'image ni sa copie, et une note gardée empêchait de noter les fonds suivants.
 
 ```mermaid
@@ -312,7 +328,7 @@ flowchart TD
     O --> R["ResumeCapturedSlideshow()<br/>si snapshot persisté → ResumeSlideshow + oubli"]
     R --> E["Settings.Save() + StateChanged"]
     F["Quitter<br/>(flyout ⚙ / menu tray)"] --> G["Shutdown()"]
-    G --> H["PlayerManager.Dispose()<br/>teardown players + RestoreDesktop()"]
+    G --> H["PlayerManager.Dispose()<br/>RestoreDesktop() puis teardown players"]
     H --> O2["RestoreOriginalDesktop()"]
     O2 --> R2["ResumeCapturedSlideshow()"]
 ```
@@ -330,7 +346,8 @@ Deux ajouts au cœur, confinés à `AppService`, sans nouvel état :
 - `ActiveWallpaper` est une **propriété dérivée** (`=> Settings.LastWallpaper`) : la grille marque
   d'un badge la vignette dont le chemin correspond (comparaison `OrdinalIgnoreCase`). Elle devient
   `null` après `RemoveWallpaper`.
-- `RemoveFromRecents(path)` ôte l'entrée de `Settings.Recents`, sauvegarde et notifie `StateChanged`.
+- `RemoveFromRecents(path)` ôte l'entrée de `Settings.Recents`, sauvegarde, tente de supprimer sa copie
+  convertie du cache (`PruneOrphans`, un échec est seulement loggé) et notifie `StateChanged`.
   Elle **ne touche ni les players ni le wallpaper courant** — retirer la vignette de l'actif ne
   déclenche donc jamais un `RemoveWallpaper` : le fond continue de jouer, il n'est plus dans la
   grille. C'est le comportement couvert par `AppServiceTests` (retrait + persistance + notification +
@@ -345,9 +362,10 @@ Le menu contextuel des vignettes (`MainWindow.BuildRecentMenu`) expose « Retire
 2. Mutex nommé single-instance : une deuxième instance active la fenêtre de la première et quitte —
    sauf si l'argument `--wake-relaunch` est présent (point 5), auquel cas elle quitte silencieusement
    sans réveiller la fenêtre.
-3. L'app **réécrit sa clé `Run` avec son chemin courant à chaque lancement** — c'est ce qui rend le
-   zip portable déplaçable sans casser l'auto-start (décision DESIGN.md).
-4. Démarrage dans le tray, sans fenêtre ; si `lastWallpaper` existe encore sur disque → `Apply`.
+3. L'app **réécrit sa clé `Run` avec son chemin courant à chaque lancement** (ou la supprime si
+   le démarrage auto est désactivé) — c'est ce qui rend le zip portable déplaçable sans casser l'auto-start (décision DESIGN.md).
+4. Avec `--tray` (clé `Run` et tâche de réveil), démarrage dans le tray, sans fenêtre ; lancée à la main,
+   l'app ouvre sa fenêtre. Dans les deux cas, si `lastWallpaper` existe encore sur disque → `Apply`.
 5. **Tâche planifiée de réveil** (`AppService.BuildWakeTaskArgs` / `WriteWakeTask`, appelée par
    `WriteRunKey` à chaque lancement) : la clé `Run` ne se rejoue qu'à l'ouverture de session — si
    Windows a tué le process pendant une veille prolongée, rien ne le relance avant le prochain
@@ -357,16 +375,19 @@ Le menu contextuel des vignettes (`MainWindow.BuildRecentMenu`) expose « Retire
    |---|---|---|---|
    | `Wallflow_WakeRelaunch` | Event log `System`, `Microsoft-Windows-Power-Troubleshooter` EventID=1 (sortie de veille / veille prolongée) | `wallflow.exe --tray --wake-relaunch` | créée/retirée avec `Settings.AutoStart` (même toggle que la clé `Run`) ; utilisateur courant, sans élévation |
 
-   Best-effort (même tolérance que `ActivityMonitor.Poll`) : un échec de `schtasks` (absent, droits)
-   est simplement loggé (`Log.Warn`), jamais bloquant pour le démarrage. Grâce au mutex
+   Best-effort (même tolérance que `ActivityMonitor.Poll`) : un `schtasks` impossible à lancer
+   est loggé (`Log.Warn`), jamais bloquant pour le démarrage. Son code de sortie n'est pas lu : un refus de
+   droits ne laisse aucune trace. Grâce au mutex
    single-instance, si l'app tournait déjà au réveil, ce lancement automatique se contente de
    sortir (`--wake-relaunch` court-circuite le réveil de fenêtre du point 2) — seul le cas où le
-   process avait réellement disparu aboutit à un vrai relancement.
+   process n'existe plus (disparu pendant la veille, ou quitté avant par l'Utilisateur) aboutit à un vrai
+   relancement.
 
 ### Appliquer un réglage de lecture
 
 Déclencheurs : le flyout ⚙ de la barre du bas de `MainWindow` (radios cadrage, toggle boucle,
-**4 radios de vitesse** `0.5× · 1× · 1.5× · 2×`, toggle démarrage Windows). Le son est retiré du
+**4 radios de vitesse** `0.5× · 1× · 1.5× · 2×`). Les deux autres toggles du flyout, démarrage avec
+Windows et pause auto, passent par `SetAutoStart` et `SetAutoPauseEnabled`. Le son est retiré du
 produit (écart DESIGN.md du 2026-08-10) : aucun contrôle de volume, ni fenêtre ni tray —
 le lecteur est codé en dur en muet (`VideoPlayer` constructeur, `_engine.Muted = true`). Boucle et
 vitesse ne concernent que les vidéos ; le cadrage s'applique aussi aux images fixes (position du fond
@@ -380,7 +401,7 @@ reste continu (clamp `0.25–4.0`) et le lecteur borne à `2.0` : une valeur au-
 
 ```mermaid
 flowchart TD
-    A["Contrôle fenêtre ou menu tray"] --> B["AppService.ApplyPlaybackSettings()"]
+    A["Contrôle du flyout Réglages"] --> B["AppService.ApplyPlaybackSettings()"]
     B --> C["Settings.Save() — écriture settings.json"]
     B --> D["IPlayerManager.ApplySettings(settings)<br/>sur chaque VideoPlayer"]
     D --> E["ApplyVideoFit / ApplyLoop /<br/>ApplySpeed (à chaud)"]
@@ -406,7 +427,7 @@ Point d'accroche unique : le `Sync()` local de `App.BuildTray()`, déjà appelé
   passe par un HDC GDI legacy qui ne préserve pas l'alpha une fois recomposé via `GetHicon()`
   (fond transparent ressorti opaque) — `Graphics.DrawImage` (bitmap → bitmap) est alpha-aware de
   bout en bout.
-- **Icône lecture/pause** : badge crème/encre dessiné à l'exécution par-dessus l'icône de marque
+- **Icône lecture/pause** (pause manuelle seulement : une pause auto seule la laisse sur « lecture ») : badge crème/encre dessiné à l'exécution par-dessus l'icône de marque
   (`BuildStateIcon`, `Bitmap.GetHicon` + `Icon.FromHandle`) — `Icon.FromHandle` ne prend pas
   possession du HICON source (doc MS) : `DestroyIcon` (P/Invoke `user32.dll`) est appelé
   explicitement juste après l'assignation à `tray.Icon`, sinon chaque toggle fuit un handle GDI
@@ -434,15 +455,15 @@ et les réglages de lecture. Brutal mais simple ; un changement d'écran est un 
 > de la config réelle (`ScreenSig()` : bounds de `Screen.AllScreens`) et ne reconstruit que si
 > elle a changé.
 
-La **reprise de veille** (`SystemEvents.PowerModeChanged` = `Resume`) ne re-enumère pas les écrans
-et ne détruit pas les lecteurs : `IPlayerManager.ResyncLight()` recharge le wallpaper courant sur
+Tant que les hosts ont survécu, la **reprise de veille** (`SystemEvents.PowerModeChanged` = `Resume`) ne
+ré-énumère pas les écrans et ne détruit pas les lecteurs : `IPlayerManager.ResyncLight()` recharge le wallpaper courant sur
 place en gardant les lecteurs et les hosts Win32 vivants (simple `Load()`), sans passer par la
 garde `ScreenSig` ni par le teardown complet de `Resync()`. Une image fixe est tenue par Windows :
-rien à refaire. Un vrai changement d'écrans (nombre de
-`Entry`/HWND qui change) continue de passer par `Rebuild()` → `Resync()`. Les événements
+rien à refaire. Un vrai changement d'écrans (nombre, taille ou
+position, comparés par `ScreenSig()`) continue de passer par `Rebuild()` → `Resync()`. Les événements
 `SystemEvents` arrivent sur un thread de pool : `AppService` les marshale vers le `Dispatcher`
 (`OnUiThread`) avant de toucher aux players — pas de race sur le WorkerW entre un hook système et
-la boucle UI. `OnUiThread` est un no-op si aucune `Application` (tests) ou si le `Dispatcher` a
+la boucle UI. `OnUiThread` est un no-op si aucune `Application` (tests), dès le début de `Shutdown()`, ou si le `Dispatcher` a
 réellement commencé son shutdown ; toute autre exception levée par l'action marshalée est **loggée**
 (`Log.Warn`), plus jamais avalée par un `catch (InvalidOperationException)` par type — c'était la
 cause racine n°1 du bureau noir définitif ci-dessous (`WallpaperHost.CreateHostFor` échoue avec
@@ -457,7 +478,9 @@ cette exception après 3 tentatives, et elle disparaissait silencieusement avant
 > couvre d'un coup `Load`, `Resync`, `ResyncLight` et le watchdog — et un **`DispatcherTimer` 30 s**
 > dans `PlayerManager` (5 s à l'origine, allongé une fois le rattrapage rendu fiable, voir ci-dessous),
 > puisque aucun événement Windows ne signale une réémission du WorkerW (même rôle que le filet 10 s
-> d'`ActivityMonitor`). `HostsAlive` teste `IsWindow` **et** la filiation au WorkerW *courant* : un
+> d'`ActivityMonitor`). Après chaque `Load` d'une vidéo, ce timer passe à 1 s jusqu'à la première image, puis pour
+> 5 passages encore : une recoupure du diaporama sur 8 est suivie, 0,85 s plus tard, d'une réémission du
+> WorkerW qui détruit l'hôte tout neuf (mesuré le 2026-12-12). `HostsAlive` teste `IsWindow` **et** la filiation au WorkerW *courant* : un
 > handle simplement périmé reste souvent valide tout en n'étant plus composé.
 >
 > **Le rattrapage lui-même avait un trou** (corrigé) : `CreateHostFor` peut lever
@@ -477,6 +500,9 @@ enfant par écran, dimensionnée aux bounds du monitor. Chaque `VideoPlayer` re�
 
 > ⚠️ Technique non documentée par Microsoft : peut casser sur une mise à jour de Windows.
 > Référence d'implémentation : le code source de Lively Wallpaper.
+
+Si aucun WorkerW n'est trouvé (cas de Windows 11 24H2 selon le code, non vérifié ici), l'hôte est créé
+directement sous `Progman`.
 
 Le shell peut recréer le WorkerW en cours de session (coupe/reprise du diaporama via
 `IDesktopWallpaper`, ou `RestoreDesktop()` après un `Retirer le fond d'écran` — `SPI_SETDESKWALLPAPER`
@@ -507,7 +533,7 @@ propriétaire par `SynchronizationContext` : aucun verrou. Une pause posée avan
 laisse affichée ; sans boucle, lever une pause ne relance pas une vidéo finie. La vitesse est bornée
 à 2× : au-delà, le moteur reboucle avant la fin puis peut se figer. `Dispose` appelle `Shutdown` hors
 du thread UI et l'attend 2 s au plus : il ne revient jamais si Explorer a détruit l'hôte en pleine
-lecture. Après une erreur de lecture, `PlayerManager` recrée les lecteurs avant de déclarer
+lecture. Pour l'éviter, un contrôle toutes les 250 ms met le lecteur en pause dès que sa fenêtre a disparu. Après une erreur de lecture, `PlayerManager` recrée les lecteurs avant de déclarer
 le fichier illisible (un seul nouvel essai par fichier et par fenêtre de 10 minutes).
 
 Le journal trace `Première image en N ms` et `Lecture impossible (…)`. Mesures du prototype (HD 520,
@@ -515,13 +541,11 @@ mp4 H.264 1080×1920, cover) : GPU ~30 % → ~10 % et mémoire privée 177-255 �
 libmpv (voir DESIGN.md).
 
 > ⚠️ **Filet de dernier recours (`App.OnDispatcherUnhandledException`)** : si Media Foundation est
-> absent (édition N de Windows), la création du lecteur lève une exception — sans filet, le process
-> meurt avant même que le tray
-> n'existe (pas de fenêtre, pas d'icône, pas une ligne de log). `App.xaml` câble
-> `DispatcherUnhandledException` : `Log.Warn` + `MessageBox` + `e.Handled = true`, l'app continue de
-> tourner. Même filet pour un clic dans la grille qui lève une exception (`MainWindow.TryApply` ne
-> gérait que le retour `false` d'`Apply`, pas une exception). La restauration du dernier wallpaper au
-> démarrage (`AppService` ctor) a son propre `try/catch` en plus : un host introuvable
+> absent (édition N de Windows), la création du lecteur lève une exception. Lors d'un clic dans la grille, elle
+> remonte (`MainWindow.TryApply` ne gère que le retour `false` d'`Apply`) et tuerait le
+> process sans ce filet : `App.xaml` câble `DispatcherUnhandledException` → `Log.Warn` + `MessageBox` +
+> `e.Handled = true`, l'app continue de tourner. La restauration du dernier wallpaper au
+> démarrage (`AppService` ctor) a son propre `try/catch`, qui journalise sans message à l'écran : un lecteur impossible à créer ou un host introuvable
 > (`InvalidOperationException`, voir la note sur `EnsureHostsAlive` plus haut) n'y empêche pas le
 > reste du démarrage (tray, fenêtre). `Settings.Save()` a le même traitement (`try/catch` +
 > `Log.Warn`) que `Load()` : disque plein, dossier en lecture seule ou antivirus verrouillant le
@@ -542,22 +566,29 @@ Deux couches, séparation nette :
 
 - **Primitives COM** dans `WallpaperHost` (même frontière que le WorkerW, live-only, non testable
   unitairement) via `IDesktopWallpaper` (`CLSID_DesktopWallpaper`, dispo Windows 8+) :
-  - `ReadSlideshow()` : lit le mode (`BackgroundType`) et l'état (`GetStatus()`) tels quels.
+  - `ReadSlideshow()` : lit le mode (`BackgroundType`), puis en mode 2 seulement l'état (`GetStatus()`) ; un état
+    illisible vaut 0.
   - `CutSlideshow()` : capture best-effort (`GetSlideshow` → dossier via
     `IShellItem::GetDisplayName`, `GetSlideshowOptions` → intervalle + mélange) dans un
     `SlideshowSnapshot`, puis coupe le défilement — **la coupure (`Enable(false)`) est tentée même si
     la capture échoue** : l'objectif premier est de stopper le flicker, pas de capturer.
   - `StopSlideshow()` : `Enable(false)` seul, pour la recoupure.
   - `ResumeSlideshow(snapshot)` : `SHCreateItemFromParsingName` + `SHCreateShellItemArrayFromShellItem`
-    → `SetSlideshow` + `SetSlideshowOptions` + `Enable(true)`.
+    → `SetSlideshow` + `SetSlideshowOptions` + `Enable(true)`. Renvoie `false` si le chemin noté
+    (dossier ou fichier) n'existe plus ou si un appel COM échoue.
+  - `ApplyFallbackWallpaper()` : pose l'image de secours, soit la plus récente de l'historique des fonds
+    Windows (`BackgroundHistoryPath0` à `4`) encore sur le disque et hors dossier temporaire, sinon
+    `%WINDIR%\Web\Wallpaper\Windows\img0.jpg`.
 - **Décision** dans `PlayerManager`, testable via le seam `PlayerPlatform` : `PauseSlideshowIfActive()` et
-  `EnsureSlideshowPaused()` ne coupent que si le diaporama **défile** (mode 2 **et** bit `DSS_SLIDESHOW`).
+  `EnsureSlideshowPaused()` ne coupent que si le diaporama **défile** (mode 2 **et** bits
+  `DSS_ENABLED` et `DSS_SLIDESHOW` posés ensemble, soit `0x3`).
   Un diaporama réglé mais à l'arrêt (image posée, statut `0x1`) n'est pas coupé : `Enable(false)`
   effacerait le fond affiché avant que Wallflow ne le note, et le fond d'origine était perdu au
   Retirer (2026-12-12). No-op si déjà coupé, donc sans effet dans le cas nominal.
-- **Orchestration** dans `AppService` (testable via le seam `IPlayerManager`) : capture à la
-  **transition détectée par un drapeau runtime `_wallpaperActive`** (un changement d'image d'un
-  `Wallpaper` déjà actif ne recapture pas ; `Rebuild` non plus). Le drapeau vit en mémoire, jamais
+- **Orchestration** dans `AppService` (testable via le seam `IPlayerManager`) : capture au
+  **premier affichage, retenu par un drapeau runtime `_slideshowCut`** remis à zéro au Retirer et au Quitter
+  (un changement d'image d'un `Wallpaper` déjà actif ne recapture pas ; `Rebuild` non plus). Pour un GIF ou un
+  WebP pas encore converti, capture et coupure attendent la fin de la conversion. Le drapeau vit en mémoire, jamais
   persisté — contrairement à `Settings.LastWallpaper`, qui reste non-null après un crash/relance :
   détecter la transition sur `LastWallpaper == null` aurait manqué la recapture au démarrage (la
   restauration retrouve un `LastWallpaper` déjà renseigné alors qu'aucun `Wallpaper` n'est encore
@@ -570,20 +601,25 @@ Deux couches, séparation nette :
   Un diaporama coupé sans dossier lisible (`GetSlideshow` en échec) est noté
   `SlideshowSnapshot.FolderNotCaptured` : il ne remplace pas un snapshot persisté encore bon, et sert
   seul à poser une image de secours au Retirer/Quitter. Cette trace est oubliée à l'`Apply` suivant si
-  rien n'est à couper et que le diaporama n'est plus **coupé** (`IsSlideshowCut()` : mode 2 **et**
-  statut `0x0`) — une image posée depuis à la main (statut `0x1`) ou un autre type de fond la rend
+  rien n'est à couper et que le diaporama n'est plus **coupé** (`IsSlideshowCut()` : mode 2
+  **sans** le bit `DSS_ENABLED`) — une image posée depuis à la main (statut `0x1`) ou un autre type de fond la rend
   périmée, sinon Retirer annonçait à tort « diaporama pas reparti » (2026-12-12).
   **Compromis assumé, à connaître** : un snapshot **avec dossier** hérité d'une session crashée survit
   à un `Apply` fait alors que l'Utilisateur est entre-temps passé à un **fond fixe**, et sera restauré
   au prochain `Retirer le fond d'écran` — un réglage qu'il avait délibérément abandonné. Priorité
   donnée à « ne jamais couper sans pouvoir restaurer » (US6) plutôt qu'à « ne jamais ressusciter un
   réglage abandonné » (US3/US4) ; pas changé tant que le cas ne s'observe pas.
+- **Diaporama impossible à relancer** : si `ResumeSlideshow` renvoie `false`, `ResumeCapturedSlideshow()`
+  pose l'image de secours, oublie le snapshot et rend un message, que l'appelant émet en dernier par
+  `SlideshowRestoreFailed`. `App` l'affiche dans un `MessageBox`, sauf à la fermeture de session, où une
+  boîte modale bloquerait la déconnexion : seul le journal garde alors la trace.
 - **Garde-fou de re-coupure** (2026-08-13) : la coupure initiale tient dans le temps, mais rien
   n'empêchait un tiers de la défaire en cours de session — panneau Personnalisation, autre app.
   Une fois défaite, plus rien ne la reposait et le flicker revenait jusqu'au prochain redémarrage de
   l'app. `AppService` s'abonne donc à `SystemEvents.UserPreferenceChanged` et, sur
   `UserPreferenceCategory.Desktop`, appelle `EnsureSlideshowStillPaused()` — qui coupe un diaporama qui
-  défile tant que Wallflow affiche un `Wallpaper`. Sans snapshot (diaporama réglé mais à l'arrêt à
+  défile tant que Wallflow affiche un `Wallpaper` et que la première coupure a été tentée
+  (`_slideshowCut`). Sans snapshot (diaporama réglé mais à l'arrêt à
   l'`Apply`), il le capture avant de le couper, pour le rendre au Retirer. `Enable()` écrit dans `Control Panel\Desktop`, et cet événement le signale. Notre propre
   `Enable(false)` le relève aussi — le second passage voit le diaporama déjà coupé et s'arrête, pas de
   boucle. **L'événement ne suffit pas** (mesuré le 2026-12-12) : relancé par programme depuis le
@@ -614,14 +650,14 @@ Deux couches, séparation nette :
 > donne `0x3` (`DSS_ENABLED | DSS_SLIDESHOW`) et `Enable(false)` donne `0x0`, tenu 4 min / 4 ticks.
 > Poser une image fixe donne `0x1` seul : rien ne défile. Recouper dans cet état efface l'image
 > (bureau noir) et la reposer réarme `0x1`, d'où une boucle sans fin. `EnsureSlideshowPaused()` ne
-> recoupe donc que si `DSS_SLIDESHOW` est posé.
+> recoupe donc que si `DSS_ENABLED` et `DSS_SLIDESHOW` sont posés.
 >
 > **Remesuré le 2026-12-12** (sonde qui relit `GetStatus` toutes les 50 ms) : le statut suit l'état
 > réel, y compris en programmatique (`SetSlideshow` + `Enable(true)` → `0x3`) — la mesure du
 > 2026-07-19 ci-dessus ne se reproduit plus. Poser une image (`SystemParametersInfo`) laisse
 > `BackgroundType` à `2` mais passe le statut à `0x1` : le mode seul ne dit pas si le diaporama
 > défile. La coupure à l'`Apply` suit donc le même critère que la recoupure : mode `2` **et**
-> `DSS_SLIDESHOW`. `Enable(false)` efface `WallPaper` dans tous les états (`0x3` comme `0x1`).
+> `DSS_ENABLED` + `DSS_SLIDESHOW`. `Enable(false)` efface `WallPaper` dans tous les états (`0x3` comme `0x1`).
 >
 > Également vérifié ce jour-là : `SystemEvents.UserPreferenceChanged` **se déclenche**
 > (`Category=Desktop`) sur `Enable(true)`/`Enable(false)`. Cela ne contredit pas le PRD, qui avait
@@ -635,11 +671,15 @@ Deux couches, séparation nette :
 | Détection plein écran / fenêtre maximisée | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` (callback → `Poll()` immédiat) | immédiat | `GetForegroundWindow` + `GetWindowRect`/`GetWindowPlacement` → `ActivityMonitor.IsDesktopObscured` (décision pure, testée) → `autoPause` |
 | Détection verrou de session | `SystemEvents.SessionSwitch` (`SessionLock`/`SessionUnlock`) | immédiat | `_sessionLocked` → `autoPause` |
 | Détection batterie | `SystemEvents.PowerModeChanged` | immédiat | `PowerLineStatus` → `autoPause` |
-| Économie d'énergie | idem + `Poll()` périodique | immédiat / 10 s | `PowerGetActiveOverlayScheme` == `GUID_BATTERY_SAVER_OVERLAY_SCHEME` → `autoPause` |
-| Filet de sécurité | `DispatcherTimer` dans `ActivityMonitor` | toutes les 10 s (2 s à l'origine) | re-`Poll()` (le hook foreground ne couvre pas les changements de fenêtre au sein du même process) |
+| Économie d'énergie | idem + `Poll()` périodique | immédiat / 10 s | `PowerGetActiveOverlayScheme` == `BatterySaverOverlay` (réserve plus bas) → `autoPause` |
+| Filet de sécurité | `DispatcherTimer` dans `ActivityMonitor` | toutes les 10 s (2 s à l'origine) | re-`Poll()` (le hook signale un changement de fenêtre active, pas une fenêtre déjà active qu'on maximise) |
+
+Seule la fenêtre active est examinée, et la pause touche tous les écrans à la fois. L'état remonté n'agit
+que si `Settings.AutoPauseEnabled` est vrai.
 
 Déclenchement **événementiel** (hook WinEvent + notifications de power/session), le timer 10 s ne
-sert plus que de filet — le premier `Poll` est aussi déclenché par le callback du hook. Hook posé
+sert plus que de filet. Aucun `Poll` n'est fait au démarrage : le premier vient du hook, d'un événement ou du
+timer. Hook posé
 via `SetWinEventHook(WINEVENT_OUTOFCONTEXT)` (callback sur le thread UI du Dispatcher, pas de race
 sur `GetForegroundWindow`) ; échec du hook → simple warn (best-effort, le timer prend le relais).
 Le contrôle d'économie d'énergie (`PowerGetActiveOverlayScheme`, best-effort) est distinct du
@@ -649,7 +689,7 @@ une exception est fatale — un échec de détection ne doit jamais tuer l'app.
 
 `IsDesktopObscured(window, bounds, showCmd, className)` est extraite en fonction **pure**
 (testée par une matrice plein écran vrai / fenêtre maximisée / fenêtrée / `WorkerW` / `Shell_TrayWnd`
-dans `ActivityMonitorTests`) : vraie sur plein écran géométrique (`window == bounds`) **ou**
+dans `ActivityMonitorTests`) : vraie sur plein écran géométrique (la fenêtre couvre tout `bounds`) **ou**
 `showCmd == SW_SHOWMAXIMIZED` (`GetWindowPlacement`) — une fenêtre maximisée s'arrête à la zone de
 travail (barre des tâches visible), donc le seul test géométrique la ratait avant ce fix. Le
 garde-fou shell (`Progman`/`WorkerW`/`Shell_TrayWnd`, ne jamais se mettre en pause à cause de
@@ -660,8 +700,9 @@ constructeur) pour que rien d'autre ne racine le délégué WinEvent passé à `
 
 > ⚠️ `PowerGetActiveOverlayScheme` n'existe que sur **Windows 11** (build ≥ 22000). Sur **Windows 10**
 > il lève `EntryPointNotFoundException` (crash réel 2026-08-03, `0xe0434352`) : détecté une fois puis
-> court-circuité. Dégradation assumée : sur Win10 seule la pause batterie (`PowerLineStatus`) reste
-> active ; l'économie d'énergie est détectée sur Win11.
+> court-circuité. Dégradation assumée : côté énergie, seule la pause batterie (`PowerLineStatus`) reste
+> active sur Win10. Sur Win11, la détection n'est pas vérifiée : le GUID comparé (`961cc777-…`) est, selon
+> Microsoft Learn, celui du mode d'alimentation « Better Battery », pas de l'économiseur de batterie.
 
 ## Persistance
 
@@ -683,12 +724,15 @@ Un seul fichier, `%LOCALAPPDATA%\Wallflow\settings.json`, réécrit en entier à
 
 Pas à côté de l'exe : le dossier portable peut être déplacé ou en lecture seule — LOCALAPPDATA
 survit aux deux. `DesktopSnapshot` (`Image`, `Position`, `PerMonitor`, `Backup`) est écrit avant de poser une
-image fixe ; une copie de l'image affichée est toujours gardée dans
+image fixe ; une copie de l'image affichée est gardée si possible (pas pour une couleur unie, ni
+si la copie échoue) jusqu'au Retirer ou au Quitter dans
 `%LOCALAPPDATA%\Wallflow\fond-origine.jpg` (`Backup`), rendue si l'original a disparu d'ici le Retirer
 ou si Windows le refuse.
 Si le fond d'origine a déjà disparu du disque ou vit dans le dossier `Themes` de Windows (que Windows
 réécrit), c'est cette copie qui est notée comme `Image`. Les copies par écran (`fond-origine-N.jpg`)
-ne servent qu'au second cas. À côté du fichier vit `%LOCALAPPDATA%\Wallflow\cache\` (mp4 convertis par
+ne servent que dans ces deux derniers cas : si l'original d'un écran disparaît plus tard, sa copie n'est pas
+rendue. Une fois le fond rendu, toutes ces copies (`fond-origine.jpg` comprise) sont
+supprimées, sauf celle que Windows affiche ; si Windows refuse le fond, elles restent. À côté du fichier vit `%LOCALAPPDATA%\Wallflow\cache\` (mp4 convertis par
 `WallpaperCache`, nommés par hash, purgés par `PruneOrphans` dès qu'ils ne correspondent plus à
 un récent) et `%LOCALAPPDATA%\Wallflow\logs\` (journaux
 rotatifs de `Log`). Écriture **atomique** : `settings.json.tmp` + `StreamWriter.Flush(true)` +
@@ -701,7 +745,7 @@ par l'utilisateur disparaît de la grille *et* du JSON.
 
 Aucun code de génération : l'API shell Windows (`IShellItemImageFactory`) fournit des miniatures
 pour tous les formats supportés (c'est elle que l'Explorateur utilise). Appel par chemin, cache
-géré par l'OS.
+disque géré par l'OS ; `Thumbnail` garde en plus les vignettes en mémoire tant que l'app tourne.
 
 Deux protections de réactivité dans `MainWindow` :
 
@@ -720,8 +764,10 @@ Deux protections de réactivité dans `MainWindow` :
 |-----------|-------|--------|
 | Media Foundation (Windows) | décodage + rendu des vidéos | composant du système ; codecs HEVC / VP9 via le Microsoft Store |
 | Vortice.MediaFoundation | accès à Media Foundation depuis .NET | package NuGet |
-| ffmpeg (`ffmpeg.exe`) | conversion unique GIF/webp → mp4 du cache perf (décodage webp animé : présent sur master, absent des releases ≤ 8.1 — d'où le commit épinglé du script) | binaire natif embarqué, build minimal GPL de 5,6 Mo (`tools/build-ffmpeg-min.sh`, contrôlé contre le build BtbN complet de 145 Mo par `tools/verify-ffmpeg-min.sh`) |
+| ffmpeg (`ffmpeg.exe`) | conversion GIF/webp → mp4, gardée en cache tant que le fichier ne change pas et reste dans les récents (décodage webp animé : présent à partir de la version 9.0, absent de la 8.1 ; le commit épinglé du script l'a déjà) | binaire natif embarqué, build minimal GPL de 5,6 Mo (`tools/build-ffmpeg-min.sh`, contrôlé contre le build BtbN complet de 145 Mo par `tools/verify-ffmpeg-min.sh`) |
 | H.NotifyIcon | icône et menu de la zone de notification | package NuGet |
-| WPF-UI (ou équivalent) | thème Fluent sombre | package NuGet |
+| WPF-UI | contrôles de la fenêtre (habillage Vermillon) et thème sombre du menu du tray | package NuGet |
+| Runtime .NET 8 Desktop | exécution de l'app (`tools/package.ps1` ne l'embarque pas dans le zip) | à installer sur le PC |
+| Planificateur de tâches, registre `Run` | relance au réveil et démarrage avec Windows | composants du système (`schtasks.exe`) |
 
 Aucun service réseau : pas de télémétrie, pas de mise à jour automatique, rien ne sort de la machine.
