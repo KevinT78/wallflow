@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Xunit;
 
 namespace Wallflow.Tests;
@@ -53,5 +54,42 @@ public class ActivityMonitorTests
     public void ShellTrayWnd_NeverObscures_EvenIfMaximized()
     {
         Assert.False(ActivityMonitor.IsDesktopObscured(Screen, Screen, SW_SHOWMAXIMIZED, "Shell_TrayWnd"));
+    }
+
+    [Theory]
+    [InlineData(1, (byte)0, true)]   // Windows 11 24H2, standard : SystemStatusFlag peut y rester à 0
+    [InlineData(2, (byte)0, true)]   // Windows 11 24H2, économies élevées
+    [InlineData(0, (byte)1, true)]   // Windows plus ancien, sur batterie : aucun état notifié
+    [InlineData(0, (byte)0, false)]  // désactivé, quel que soit le mode d'alimentation choisi
+    [InlineData(0, null, false)]     // lecture impossible : ne jamais figer le fond pour ça
+    public void EnergySaver_PausesOnlyWhenWindowsSaysItIsOn(int notified, byte? flag, bool expected)
+    {
+        Assert.Equal(expected, ActivityMonitor.IsEnergySaverOn(notified, flag));
+    }
+
+    [Theory]
+    [InlineData(4, 2, 2)]
+    [InlineData(0, 2, null)]  // aucune donnée annoncée : ne pas lire au-delà
+    public void PowerSetting_IsReadOnlyWhenWindowsSentAValue(int length, int value, int? expected)
+    {
+        // POWERBROADCAST_SETTING : GUID sur 16 octets, longueur, puis les données.
+        var setting = Marshal.AllocHGlobal(24);
+        try
+        {
+            Marshal.Copy(new byte[24], 0, setting, 24);
+            Marshal.WriteInt32(setting, 16, length);
+            Marshal.WriteInt32(setting, 20, value);
+            Assert.Equal(expected, ActivityMonitor.ReadPowerSetting(setting));
+        }
+        finally { Marshal.FreeHGlobal(setting); }
+        Assert.Null(ActivityMonitor.ReadPowerSetting(IntPtr.Zero));
+    }
+
+    [Fact]
+    public void EnergySaverFlag_IsReadFromTheRealWindows()
+    {
+        // Un champ décalé dans le struct Win32 renverrait par exemple le pourcentage de batterie, sans
+        // aucune erreur : seules les valeurs 0 et 1 sont documentées.
+        Assert.True(ActivityMonitor.ReadEnergySaverFlag() is 0 or 1);
     }
 }

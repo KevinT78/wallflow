@@ -43,7 +43,7 @@ mindmap
       Pause sur tous les écrans à la fois
       Pause auto à la session verrouillée
       Pause auto sur batterie
-      Pause auto en mode Économie d'énergie, jamais sous Windows 10, non vérifiée sous Windows 11
+      Pause auto quand l'économiseur d'énergie de Windows est activé
       Débrayable depuis les Réglages
       Icône de la zone de notification : montre la pause manuelle, pas la pause auto
       Info-bulle de la zone de notification : nom du wallpaper actif
@@ -96,8 +96,8 @@ flowchart TD
    une pause auto seule ne la change pas, elle reste sur « lecture ».
 3. L'utilisateur ferme la fenêtre : Wallflow continue dans la zone de notification, il n'y repense plus.
 4. Quand la fenêtre active passe en plein écran (jeu, vidéo) ou est maximisée, que la session
-   Windows est verrouillée, que le portable passe sur batterie, ou que le mode Économie d'énergie
-   s'active (jamais détecté sous Windows 10 ; sous Windows 11, non vérifié), l'animation se met en
+   Windows est verrouillée, que le portable passe sur batterie, ou que l'économiseur d'énergie de
+   Windows est activé (sur secteur, il n'existe qu'à partir de Windows 11 24H2), l'animation se met en
    pause toute seule, sur tous les écrans à la fois — zéro impact sur les performances ou l'autonomie.
    Ce comportement se désactive entièrement depuis les Réglages pour qui préfère que le wallpaper
    continue de jouer en toutes circonstances.

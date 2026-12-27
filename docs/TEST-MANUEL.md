@@ -54,29 +54,39 @@ d'un écran noir ou figé.
 
 ---
 
-## 2. Économie d'énergie (nouveau)
+## 2. Économiseur d'énergie
 
-**Objectif** : pause auto quand le mode Économie d'énergie est actif, **même si le PC est branché**
-(cas corrigé : avant, seul `PowerLineStatus` détectait la batterie).
+**Objectif** : pause auto quand l'économiseur de Windows est activé, **même si le PC est branché**, et
+aucune pause due au seul mode d'alimentation.
+
+**Prérequis** : Windows 11 24H2 ou plus récent, PC branché. Avant cette version, l'économiseur n'existe que
+sur batterie, où le wallpaper est déjà en pause : seule la commande de la vérification technique a un sens.
 
 **Étapes** :
 1. Appliquer un wallpaper (drop d'une vidéo).
-2. Activer le mode **manuellement**, PC branché :
-   - Win10 : Paramètres → Système → **Batterie** → « Économiseur de batterie » → activer.
-   - Win11 : Paramètres → Système → **Alimentation et batterie** → « Efficacité énergétique » → activer.
-3. Observer le bureau ; désactiver ensuite.
+2. Fenêtre Paramètres **non maximisée** (sinon elle met elle-même en pause), Système → Alimentation : choisir le mode d'alimentation le plus économe, économiseur désactivé.
+3. Activer l'économiseur d'énergie (Paramètres rapides), attendre 10 s, puis le désactiver.
 
 **Résultat attendu** :
-- Pause **immédiate** (< 1 s) à l'activation.
-- Reprise **immédiate** à la désactivation.
+- Étape 2 : le wallpaper **continue de jouer**.
+- Étape 3 : pause en 10 s au plus après l'activation, reprise en 10 s au plus après la désactivation.
 - Le menu du tray « Pause » **reste décoché** (c'est une pause auto, pas manuelle).
 
-**Vérification technique** : rien de persistant (état en mémoire) ; vérifier la réactivité = immédiate.
-
-**Limite connue** : la détection d'économie d'énergie (`PowerGetActiveOverlayScheme`) n'existe que
-sur **Windows 11**. Sur Windows 10 elle est neutralisée (détectée une fois absente puis court-circuitée,
-voir log `WARN … ActivityMonitor.Poll`) : seules la batterie, le plein écran/fenêtre maximisée et le
-verrou de session déclenchent la pause auto.
+**Vérification technique** :
+- À partir de Windows 11 24H2 : le journal contient une ligne `Économiseur d'énergie : état …` à chaque
+  changement (`0` désactivé, `1` ou `2` activé).
+- Avant, PC débranché : la commande suivante affiche `1` économiseur activé, `0` désactivé. En 24H2, elle peut
+  rester à `0` même activé.
+```powershell
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class Eco {
+  [StructLayout(LayoutKind.Sequential)] public struct S { public byte Ac, Flag, Pct, Eco; public int Life, Full; }
+  [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out S s);
+  public static int Lire() { S s; return GetSystemPowerStatus(out s) ? s.Eco : -1; } }
+'@
+[Eco]::Lire()
+```
 
 ---
 
