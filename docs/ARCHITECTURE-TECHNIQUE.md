@@ -4,8 +4,8 @@
 > Vue produit : [VUE-PRODUIT.md](./VUE-PRODUIT.md) · Glossaire : [../CONTEXT.md](../CONTEXT.md) ·
 > Décisions produit : [../DESIGN.md](../DESIGN.md).
 > Les diagrammes ci-dessous sont en **Mermaid** : ils s'affichent directement sur GitHub.
-> _Généré au commit `676a08e` (2026-12-21)._
-<!-- doc-provenance: commit=676a08e generated=2026-12-21 -->
+> _Généré au commit `272af0d` (2026-12-27)._
+<!-- doc-provenance: commit=272af0d generated=2026-12-27 -->
 
 ## Stack
 
