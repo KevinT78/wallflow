@@ -39,7 +39,7 @@ reprendre demande d'abord de réviser ce non-objectif.
 
 - **Pour l'Utilisateur** : choisir « pause quand tel logiciel est au premier plan » (ou au
   contraire « jamais de pause pour celui-ci »), au-delà des règles fixes actuelles (plein écran,
-  fenêtre maximisée, verrou de session, batterie, économie d'énergie sous Windows 11).
+  fenêtre maximisée, verrou de session, batterie, économiseur d'énergie).
 - **Référence** : Lively (réglages Performance, règles par application).
 - **Frein** : ajoute un écran de configuration, à mettre en regard de la fenêtre unique et
   minimale de DESIGN.md.

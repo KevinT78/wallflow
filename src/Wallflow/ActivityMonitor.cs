@@ -24,8 +24,29 @@ public sealed class ActivityMonitor
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int maxCount);
 
+    [DllImport("kernel32.dll")]
+    private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+    // Layout Win32 complet : SystemInformation.PowerStatus (WinForms) n'expose pas SystemStatusFlag.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SYSTEM_POWER_STATUS
+    {
+        public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+        public int BatteryLifeTime, BatteryFullLifeTime;
+    }
+
     [DllImport("powrprof.dll")]
-    private static extern int PowerGetActiveOverlayScheme(out Guid activeOverlayScheme);
+    private static extern uint PowerSettingRegisterNotification(in Guid setting, uint flags,
+        ref DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS recipient, out IntPtr registration);
+
+    private delegate uint PowerSettingDelegate(IntPtr context, uint type, IntPtr setting);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS
+    {
+        public PowerSettingDelegate Callback;
+        public IntPtr Context;
+    }
 
     [DllImport("user32.dll")]
     private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmod,
@@ -53,10 +74,10 @@ public sealed class ActivityMonitor
 
     private const uint EventSystemForeground = 0x0003;
     private const uint WineventOutOfContext = 0x0000;
+    private const uint DeviceNotifyCallback = 2;
 
-    /// <summary>GUID_BATTERY_SAVER_OVERLAY_SCHEME : « économiseur de batterie » (Win10) / « efficacité
-    /// énergétique » (Win11) — actif aussi bien sur batterie que sur secteur pour l'Energy Saver.</summary>
-    private static readonly Guid BatterySaverOverlay = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
+    // GUID_ENERGY_SAVER_STATUS (winnt.h) : remplace GUID_POWER_SAVING_STATUS depuis Windows 11 24H2.
+    private static readonly Guid EnergySaverStatusSetting = new("550e8400-e29b-41d4-a716-446655440000");
 
     public event Action<bool>? ShouldPauseChanged;
 
@@ -66,11 +87,15 @@ public sealed class ActivityMonitor
 
     private bool _lastShouldPause;
     private bool _sessionLocked;
+    private volatile int _energySaverStatus; // écrit par un thread de Windows, lu par Poll
+    private readonly PowerSettingDelegate _energySaverProc; // champ : Windows garde le pointeur, pas .NET
     private readonly WinEventDelegate _hookProc = (_, _, _, _, _, _, _) => { };
 
     public ActivityMonitor()
     {
+        _energySaverProc = OnPowerSetting;
         if (Disabled) return;
+        WatchEnergySaver();
 
         // Filet de sécurité : rattrape tout état que les événements ci-dessous auraient raté.
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
@@ -105,8 +130,8 @@ public sealed class ActivityMonitor
     {
         // Garde-fou : Poll est appelé depuis un callback WinEvent, le timer et SystemEvents — une
         // exception ici est fatale (thread système → Dispatcher → processus). On ne doit jamais
-        // laisser une détection best-effort tuer l'app (ex. EntryPointNotFoundException de
-        // PowerGetActiveOverlayScheme sous Windows 10, cf. crash 2026-08-03).
+        // laisser une détection best-effort tuer l'app (ex. une fonction absente de Windows 10, qui
+        // levait EntryPointNotFoundException, cf. crash 2026-08-03).
         try
         {
             var shouldPause = _sessionLocked || OnBattery() || EnergySaverActive() || DesktopObscured();
@@ -123,29 +148,46 @@ public sealed class ActivityMonitor
     private static bool OnBattery() =>
         SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
 
-    private static bool EnergySaverActive()
+    private bool EnergySaverActive() => IsEnergySaverOn(_energySaverStatus, ReadEnergySaverFlag());
+
+    /// <summary>S'abonne à l'état de l'économiseur de Windows 11 24H2 et plus. Refusé ou muet sur un Windows
+    /// plus ancien : ReadEnergySaverFlag suffit alors. Jamais désabonné (durée de vie du process, comme le
+    /// hook WinEvent).</summary>
+    private void WatchEnergySaver()
     {
-        // PowerGetActiveOverlayScheme n'existe qu'à partir de Windows 11 (build ≥ 22000). Sous
-        // Windows 10 l'appel lève EntryPointNotFoundException à la première notification d'alimentation
-        // — détecté une fois, puis court-circuité. Dégradation assumée : sur Win10, seule la pause
-        // batterie (PowerLineStatus) reste active ; l'économie d'énergie est détectée sur Win11.
-        if (_energySaverUnsupported) return false;
-        try
-        {
-            return PowerGetActiveOverlayScheme(out var scheme) == 0 && scheme == BatterySaverOverlay;
-        }
-        catch (EntryPointNotFoundException)
-        {
-            _energySaverUnsupported = true;
-            return false;
-        }
-        catch (Exception)
-        {
-            return false; // best-effort : échec de la requête → pas d'économie d'énergie détectée
-        }
+        var recipient = new DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback = _energySaverProc };
+        var error = PowerSettingRegisterNotification(EnergySaverStatusSetting, DeviceNotifyCallback, ref recipient, out _);
+        if (error != 0) Log.Info($"Suivi de l'économiseur d'énergie absent de ce Windows (erreur {error}) — lecture périodique seule");
     }
 
-    private static bool _energySaverUnsupported;
+    // Appelé par Windows sur un de ses threads : ne fait que retenir la valeur, le timer la verra (≤ 10 s).
+    private uint OnPowerSetting(IntPtr context, uint type, IntPtr setting)
+    {
+        if (ReadPowerSetting(setting) is { } value)
+        {
+            _energySaverStatus = value;
+            Log.Info($"Économiseur d'énergie : état {value}");
+        }
+        return 0;
+    }
+
+    /// <summary>Valeur entière d'un POWERBROADCAST_SETTING (GUID, longueur, données), null si absente ou trop
+    /// courte. Une exception ici, dans un appel venu de Windows, tuerait l'app.</summary>
+    public static int? ReadPowerSetting(IntPtr setting) =>
+        setting != IntPtr.Zero && Marshal.ReadInt32(setting, 16) >= sizeof(int) ? Marshal.ReadInt32(setting, 20) : null;
+
+    /// <summary>État de l'économiseur lu dans Windows (SystemStatusFlag), null si la lecture échoue.
+    /// Public pour les tests : c'est la disposition du struct Win32 qui s'y vérifie.</summary>
+    public static byte? ReadEnergySaverFlag() =>
+        GetSystemPowerStatus(out var status) ? status.SystemStatusFlag : null;
+
+    /// <summary>Vrai si l'économiseur de Windows est activé. Deux sources, car aucune ne couvre tout :
+    /// l'état notifié depuis Windows 11 24H2 (0 désactivé ou jamais reçu, 1 standard, 2 économies élevées),
+    /// et SystemStatusFlag avant, qui peut rester à 0 en 24H2 économiseur activé. À ne pas confondre avec le
+    /// mode d'alimentation (« meilleure efficacité »…), une préférence qui peut rester en permanence : il ne
+    /// met pas en pause. Rien de lisible → pas d'économie d'énergie.</summary>
+    public static bool IsEnergySaverOn(int notifiedStatus, byte? systemStatusFlag) =>
+        notifiedStatus is 1 or 2 || systemStatusFlag == 1;
 
     // Renommée (ex-FullscreenAppActive) : couvre désormais aussi la fenêtre maximisée, pas
     // seulement le vrai plein écran (jeu, vidéo F11) — son ancien nom serait devenu un mensonge.

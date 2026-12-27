@@ -4,8 +4,8 @@
 > Vue produit : [VUE-PRODUIT.md](./VUE-PRODUIT.md) · Glossaire : [../CONTEXT.md](../CONTEXT.md) ·
 > Décisions produit : [../DESIGN.md](../DESIGN.md).
 > Les diagrammes ci-dessous sont en **Mermaid** : ils s'affichent directement sur GitHub.
-> _Généré au commit `676a08e` (2026-12-21)._
-<!-- doc-provenance: commit=676a08e generated=2026-12-21 -->
+> _Généré au commit `272af0d` (2026-12-27)._
+<!-- doc-provenance: commit=272af0d generated=2026-12-27 -->
 
 ## Stack
 
@@ -164,7 +164,9 @@ classDiagram
         SystemEvents.PowerModeChanged → Poll      // veille / reprise
         SystemEvents.SessionSwitch → Poll         // verrou / déverrouillage de session
         DispatcherTimer toutes les 10 s           // filet de sécurité
-        PowerGetActiveOverlayScheme               // économie d'énergie
+        PowerSettingRegisterNotification          // économiseur, Windows 11 24H2 et plus
+        GetSystemPowerStatus                      // économiseur, Windows plus anciens
+        static IsEnergySaverOn(notifié, flag) bool  // décision pure, testée
         static IsDesktopObscured(window, bounds, showCmd, className) bool  // décision pure, testée
     }
     class Settings {
@@ -671,7 +673,7 @@ Deux couches, séparation nette :
 | Détection plein écran / fenêtre maximisée | `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` (callback → `Poll()` immédiat) | immédiat | `GetForegroundWindow` + `GetWindowRect`/`GetWindowPlacement` → `ActivityMonitor.IsDesktopObscured` (décision pure, testée) → `autoPause` |
 | Détection verrou de session | `SystemEvents.SessionSwitch` (`SessionLock`/`SessionUnlock`) | immédiat | `_sessionLocked` → `autoPause` |
 | Détection batterie | `SystemEvents.PowerModeChanged` | immédiat | `PowerLineStatus` → `autoPause` |
-| Économie d'énergie | idem + `Poll()` périodique | immédiat / 10 s | `PowerGetActiveOverlayScheme` == `BatterySaverOverlay` (réserve plus bas) → `autoPause` |
+| Économiseur d'énergie | `Poll()` périodique, ou tout autre déclencheur | 10 s au plus | état notifié à 1 ou 2, ou `SystemStatusFlag` à 1 → `autoPause` |
 | Filet de sécurité | `DispatcherTimer` dans `ActivityMonitor` | toutes les 10 s (2 s à l'origine) | re-`Poll()` (le hook signale un changement de fenêtre active, pas une fenêtre déjà active qu'on maximise) |
 
 Seule la fenêtre active est examinée, et la pause touche tous les écrans à la fois. L'état remonté n'agit
@@ -682,9 +684,9 @@ sert plus que de filet. Aucun `Poll` n'est fait au démarrage : le premier vient
 timer. Hook posé
 via `SetWinEventHook(WINEVENT_OUTOFCONTEXT)` (callback sur le thread UI du Dispatcher, pas de race
 sur `GetForegroundWindow`) ; échec du hook → simple warn (best-effort, le timer prend le relais).
-Le contrôle d'économie d'énergie (`PowerGetActiveOverlayScheme`, best-effort) est distinct du
-`PowerLineStatus` : sur un PC **branché** en mode Économie d'énergie, le wallpaper doit aussi se
-mettre en pause. `Poll` est **blindé** (try/catch) : il est appelé depuis des callbacks système où
+Le contrôle de l'économiseur (`IsEnergySaverOn`) est distinct du
+`PowerLineStatus` : sur un PC **branché** dont l'économiseur est activé, le wallpaper doit aussi se
+mettre en pause. L'état notifié est seulement retenu à son arrivée : le timer le voit en 10 s au plus. `Poll` est **blindé** (try/catch) : il est appelé depuis des callbacks système où
 une exception est fatale — un échec de détection ne doit jamais tuer l'app.
 
 `IsDesktopObscured(window, bounds, showCmd, className)` est extraite en fonction **pure**
@@ -698,11 +700,16 @@ soi-même ou du bureau) reste un test préalable inchangé. `ActivityMonitor` n'
 `AppService` garde désormais `ActivityMonitor` dans un champ (`_monitor`, pas une variable locale de
 constructeur) pour que rien d'autre ne racine le délégué WinEvent passé à `SetWinEventHook`.
 
-> ⚠️ `PowerGetActiveOverlayScheme` n'existe que sur **Windows 11** (build ≥ 22000). Sur **Windows 10**
-> il lève `EntryPointNotFoundException` (crash réel 2026-08-03, `0xe0434352`) : détecté une fois puis
-> court-circuité. Dégradation assumée : côté énergie, seule la pause batterie (`PowerLineStatus`) reste
-> active sur Win10. Sur Win11, la détection n'est pas vérifiée : le GUID comparé (`961cc777-…`) est, selon
-> Microsoft Learn, celui du mode d'alimentation « Better Battery », pas de l'économiseur de batterie.
+> ⚠️ **Économiseur ≠ mode d'alimentation.** Jusqu'au 2026-12-27, Wallflow comparait le mode d'alimentation
+> (`PowerGetActiveOverlayScheme`) au GUID `961cc777-…`, qui est selon Microsoft Learn le mode « Better
+> Battery » : une préférence qui peut rester en permanence, pas l'économiseur.
+>
+> **Deux sources, aucune ne couvre tout.** `SystemStatusFlag` (`GetSystemPowerStatus`) suit l'économiseur de
+> batterie depuis Windows 10 (vérifié sur 22H2 le 2026-12-27). Depuis Windows 11 24H2, l'économiseur d'énergie
+> le remplace, aussi sur secteur, et ce flag peut rester à 0 alors qu'il est activé ([mesuré par un
+> autre projet](https://github.com/MF-DEEV/vorssaint-utils/pull/68)) : `winnt.h` renvoie à la notification `GUID_ENERGY_SAVER_STATUS` (0 désactivé, 1 standard,
+> 2 économies élevées), reçue par `PowerSettingRegisterNotification`. Windows 10 accepte cet abonnement mais
+> n'envoie rien. Le cas 24H2 n'a pas été essayé en réel.
 
 ## Persistance
 
