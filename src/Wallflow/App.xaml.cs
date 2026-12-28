@@ -48,6 +48,7 @@ public partial class App : Application
     private AppService? _service;
     private TaskbarIcon? _tray;
     private MainWindow? _window;
+    private bool _sessionEnding;
     private bool? _lastTrayPaused;
     private string? _lastTrayTooltip;
 
@@ -71,11 +72,10 @@ public partial class App : Application
         _service = new AppService();
         // MessageBox et pas la fenêtre : au Quitter, ce message arrive pendant que l'app se ferme.
         // Pas à la fermeture de session : une boîte modale bloquerait la déconnexion (le journal garde la trace).
-        var sessionEnding = false;
-        SessionEnding += (_, _) => sessionEnding = true;
+        SessionEnding += (_, _) => _sessionEnding = true;
         _service.SlideshowRestoreFailed += message =>
         {
-            if (!sessionEnding)
+            if (!_sessionEnding)
                 System.Windows.MessageBox.Show(message, "Wallflow",
                     System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
         };
@@ -212,7 +212,7 @@ public partial class App : Application
     private void OnExit(object sender, ExitEventArgs e)
     {
         _tray?.Dispose();
-        _service?.Shutdown();
+        _service?.Shutdown(_sessionEnding);
         _mutex?.Dispose();
     }
 }

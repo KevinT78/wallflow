@@ -16,6 +16,7 @@ internal static class TestAssemblyState
     {
         Log.Enabled = false;
         AppService.SkipRunKey = true;
+        AppService.Schtasks = _ => { };
         WallpaperCache.Disabled = true;
         ActivityMonitor.Disabled = true;
     }

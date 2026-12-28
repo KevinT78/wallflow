@@ -11,6 +11,7 @@ public sealed class TestIsolation : IDisposable
 {
     private readonly string? _prevDir;
     private readonly bool _prevSkipRunKey;
+    private readonly Action<string[]> _prevSchtasks;
     private readonly bool _prevCacheDisabled;
     private readonly string? _prevCacheDir;
     private readonly bool _prevLogEnabled;
@@ -20,6 +21,7 @@ public sealed class TestIsolation : IDisposable
     {
         _prevDir = Settings.DirOverride;
         _prevSkipRunKey = AppService.SkipRunKey;
+        _prevSchtasks = AppService.Schtasks;
         _prevCacheDisabled = WallpaperCache.Disabled;
         _prevCacheDir = WallpaperCache.DirOverride;
         _prevLogEnabled = Log.Enabled;
@@ -27,6 +29,7 @@ public sealed class TestIsolation : IDisposable
 
         Settings.DirOverride = Path.Combine(Path.GetTempPath(), "WallflowTests_" + Guid.NewGuid());
         AppService.SkipRunKey = true;
+        AppService.Schtasks = _ => { };
         WallpaperCache.Disabled = true;
         // Toujours posé, même si Disabled coupe la plupart des accès : un test qui repasse
         // Disabled à false (pour tester PruneOrphans) ne doit jamais toucher le vrai cache utilisateur.
@@ -49,6 +52,7 @@ public sealed class TestIsolation : IDisposable
     {
         Settings.DirOverride = _prevDir;
         AppService.SkipRunKey = _prevSkipRunKey;
+        AppService.Schtasks = _prevSchtasks;
         WallpaperCache.Disabled = _prevCacheDisabled;
         WallpaperCache.DirOverride = _prevCacheDir;
         Log.Enabled = _prevLogEnabled;

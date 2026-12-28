@@ -3,8 +3,8 @@
 > **Niveau 1 / 2** — Document de présentation, destiné à un lecteur non technique.
 > Pour le détail d'implémentation, voir [ARCHITECTURE-TECHNIQUE.md](./ARCHITECTURE-TECHNIQUE.md).
 > Le vocabulaire employé ici est défini dans [../CONTEXT.md](../CONTEXT.md).
-> _Généré au commit `272af0d` (2026-12-27)._
-<!-- doc-provenance: commit=272af0d generated=2026-12-27 -->
+> _Généré au commit `699c035` (2026-12-28)._
+<!-- doc-provenance: commit=699c035 generated=2026-12-28 -->
 
 ## En une phrase
 
@@ -104,6 +104,7 @@ flowchart TD
 5. Au redémarrage de Windows, le wallpaper revient sans aucune action, tant que « Démarrer avec
    Windows » est activé dans les Réglages (il l'est par défaut) ; même chose si l'application
    avait disparu pendant une longue mise en veille prolongée — elle se relance toute seule au réveil.
+   Une application fermée avec **Quitter**, elle, ne revient pas au réveil.
    Et si c'est Windows qui a repris la main sur le bureau pendant la veille, l'application s'en
    aperçoit en 30 secondes au plus et se réinstalle d'elle-même : plus de bureau noir au réveil.
 6. À tout moment, **Retirer le fond d'écran** (depuis la fenêtre ou la zone de notification) rend le
