@@ -3,8 +3,8 @@
 > **Niveau 1 / 2** — Document de présentation, destiné à un lecteur non technique.
 > Pour le détail d'implémentation, voir [ARCHITECTURE-TECHNIQUE.md](./ARCHITECTURE-TECHNIQUE.md).
 > Le vocabulaire employé ici est défini dans [../CONTEXT.md](../CONTEXT.md).
-> _Généré au commit `272af0d` (2026-12-27)._
-<!-- doc-provenance: commit=272af0d generated=2026-12-27 -->
+> _Généré au commit `699c035` (2026-12-28)._
+<!-- doc-provenance: commit=699c035 generated=2026-12-28 -->
 
 ## En une phrase
 
