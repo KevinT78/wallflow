@@ -432,16 +432,22 @@ public sealed class AppService
     /// que Settings.DirOverride pour le settings.json).</summary>
     public static bool SkipRunKey { get; set; }
 
+    /// <summary>Lance schtasks. Remplacé par les tests uniquement : la vraie tâche de l'Utilisateur
+    /// n'est jamais touchée.</summary>
+    public static Action<string[]> Schtasks { get; set; } = RunSchtasks;
+
+    private Task _wakeTaskWrite = Task.CompletedTask;
+
     /// <summary>Intervalle de relecture de l'état du diaporama Windows. Réduit par les tests uniquement.</summary>
     public static TimeSpan SlideshowCheckInterval { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Réécrite à chaque lancement : le zip portable peut être déplacé, la clé suit l'exe.</summary>
     private void WriteRunKey()
     {
-        if (SkipRunKey) return;
         var exe = Environment.ProcessPath;
-        using (var key = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+        if (!SkipRunKey)
         {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
             if (Settings.AutoStart && exe is { } path)
                 key.SetValue("Wallflow", $"\"{path}\" --tray");
             else
@@ -450,7 +456,8 @@ public sealed class AppService
         // Hors du chemin de démarrage : spawn + WaitForExit d'un process schtasks.exe (mesuré
         // ~100ms à ~1s selon l'état du système) ne doit pas retarder le premier rendu. Best-effort
         // déjà tolérant à l'échec (try/catch interne) — rien n'exige que ce soit synchrone.
-        Task.Run(() => WriteWakeTask(exe));
+        // À la suite : une écriture lente ne doit pas finir après une plus récente.
+        _wakeTaskWrite = _wakeTaskWrite.ContinueWith(_ => WriteWakeTask(exe), TaskScheduler.Default);
     }
 
     /// <summary>Construit la commande schtasks (create/delete) pour la tâche de relance au réveil.
@@ -471,22 +478,49 @@ public sealed class AppService
     private void WriteWakeTask(string? exe)
     {
         var enabled = Settings.AutoStart && exe is not null;
-        try
-        {
-            // Chemin absolu : « schtasks » seul serait d'abord cherché dans le dossier de l'exe.
-            var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"),
-                BuildWakeTaskArgs(exe ?? "", enabled))
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using var proc = Process.Start(psi);
-            proc?.WaitForExit();
-        }
-        catch (Exception ex) { Log.Warn($"schtasks (tâche de réveil) a échoué : {ex.Message}"); }
+        try { Schtasks(BuildWakeTaskArgs(exe ?? "", enabled)); }
+        catch (Exception ex) { LogWakeTaskFailure(ex, enabled); }
     }
 
-    public void Shutdown()
+    // Sans démarrage auto, la suppression échoue normalement (tâche absente) : simple trace.
+    private static void LogWakeTaskFailure(Exception ex, bool taskExpected)
+    {
+        var message = $"schtasks (tâche de réveil) a échoué : {ex.Message}";
+        if (taskExpected) Log.Warn(message);
+        else Log.Info(message + " (normal si la tâche n'existe pas)");
+    }
+
+    /// <summary>Quitter veut dire quitter : sans ça, la sortie de veille relance Wallflow. Le prochain
+    /// lancement recrée la tâche (WriteRunKey).</summary>
+    private void DeleteWakeTask()
+    {
+        _wakeTaskWrite.Wait(2 * SchtasksTimeoutMs); // une création encore en cours la remettrait après coup
+        try { Schtasks(BuildWakeTaskArgs("", enabled: false)); }
+        catch (Exception ex) { LogWakeTaskFailure(ex, Settings.AutoStart); }
+    }
+
+    private static void RunSchtasks(string[] args)
+    {
+        if (SkipRunKey) return; // harnais jetables : ne touchent ni la clé Run ni la tâche
+        // Chemin absolu : « schtasks » seul serait d'abord cherché dans le dossier de l'exe.
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"), args)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        using var proc = Process.Start(psi);
+        if (proc is null) return;
+        if (!proc.WaitForExit(SchtasksTimeoutMs)) // borné : Quitter l'attend
+        {
+            proc.Kill();
+            throw new TimeoutException($"schtasks sans réponse après {SchtasksTimeoutMs} ms");
+        }
+        if (proc.ExitCode != 0) throw new InvalidOperationException($"schtasks a rendu le code {proc.ExitCode}");
+    }
+
+    private const int SchtasksTimeoutMs = 5000;
+
+    public void Shutdown(bool sessionEnding = false)
     {
         Log.Info("Quitter");
         _shuttingDown = true;
@@ -496,6 +530,7 @@ public sealed class AppService
         catch (Exception ex) { Log.Warn($"Quitter : démontage des players échoué ({ex.Message})"); } // le fond doit être rendu quand même
         RestoreOriginalDesktop();
         var warning = ResumeCapturedSlideshow(); // après Dispose : son repeint du bureau effacerait le secours
+        if (!sessionEnding) DeleteWakeTask(); // même sans démarrage auto : une écriture peut être en cours
         if (warning != null) SlideshowRestoreFailed?.Invoke(warning);
     }
 }

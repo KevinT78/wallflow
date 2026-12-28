@@ -21,7 +21,7 @@
 | Conversion | ffmpeg.exe embarqué (webp animé : release ≥ 9.0, ou le commit épinglé par `tools/build-ffmpeg-min.sh`, qui s'annonce 8.0.git ; `lib/` hors git) : GIF/webp → mp4 H.264 en cache, le lecteur de Windows ne lisant pas ces formats | `WallpaperCache.cs` |
 | Persistance | `System.Text.Json`, écriture atomique (tmp + `File.Move` overwrite) | `%LOCALAPPDATA%\Wallflow\settings.json` |
 | Journalisation | `Log.cs` : fichier texte rotatif par jour (append verrouillé, ne jette jamais), purgé au-delà de 14 jours au démarrage (`PruneOldLogs`) | `%LOCALAPPDATA%\Wallflow\logs\wallflow-YYYYMMDD.log` |
-| Tests | xunit, mock manuel de `IPlayerManager` ; **parallélisation désactivée** (statiques d'isolation globales au process) ; isolation du réel via `TestIsolation` : `Settings.DirOverride` (settings.json), `AppService.SkipRunKey` (clé registre `Run`), `WallpaperCache.Disabled` (pas de spawn ffmpeg), `WallpaperCache.DirOverride` (dossier de cache), `Log.Enabled`, `ActivityMonitor.Disabled` ; **garde structurelle** au chargement de l'assemblage de test (`TestAssemblyState` module initializer) — le vrai log, le cache et la clé Run ne sont jamais touchés, même si un test oublie `TestIsolation` ; le vrai `settings.json`, lui, n'est protégé que par `TestIsolation` ; lancés par GitHub Actions à chaque PR et à chaque push sur `master` | `tests/Wallflow.Tests/`, `.github/workflows/tests.yml` |
+| Tests | xunit, mock manuel de `IPlayerManager` ; **parallélisation désactivée** (statiques d'isolation globales au process) ; isolation du réel via `TestIsolation` : `Settings.DirOverride` (settings.json), `AppService.SkipRunKey` (clé registre `Run`), `AppService.Schtasks` (tâche de réveil), `WallpaperCache.Disabled` (pas de spawn ffmpeg), `WallpaperCache.DirOverride` (dossier de cache), `Log.Enabled`, `ActivityMonitor.Disabled` ; **garde structurelle** au chargement de l'assemblage de test (`TestAssemblyState` module initializer) — le vrai log, le cache, la clé Run et la tâche de réveil ne sont jamais touchés, même si un test oublie `TestIsolation` ; le vrai `settings.json`, lui, n'est protégé que par `TestIsolation` ; lancés par GitHub Actions à chaque PR et à chaque push sur `master` | `tests/Wallflow.Tests/`, `.github/workflows/tests.yml` |
 
 Formats acceptés (`AppService.SupportedExtensions`) : `.gif .webp .mp4 .webm .mkv .png .jpg .jpeg .bmp`.
 La lecture dépend de Windows :
@@ -333,6 +333,7 @@ flowchart TD
     G --> H["PlayerManager.Dispose()<br/>RestoreDesktop() puis teardown players"]
     H --> O2["RestoreOriginalDesktop()"]
     O2 --> R2["ResumeCapturedSlideshow()"]
+    R2 --> T["Suppression de la tâche de réveil<br/>(sauf fermeture de session)"]
 ```
 
 État « retiré » = **absence de wallpaper courant**, exprimée par `LastWallpaper == null` (décision B :
@@ -378,12 +379,17 @@ Le menu contextuel des vignettes (`MainWindow.BuildRecentMenu`) expose « Retire
    | `Wallflow_WakeRelaunch` | Event log `System`, `Microsoft-Windows-Power-Troubleshooter` EventID=1 (sortie de veille / veille prolongée) | `wallflow.exe --tray --wake-relaunch` | créée/retirée avec `Settings.AutoStart` (même toggle que la clé `Run`) ; utilisateur courant, sans élévation |
 
    Best-effort (même tolérance que `ActivityMonitor.Poll`) : un `schtasks` impossible à lancer
-   est loggé (`Log.Warn`), jamais bloquant pour le démarrage. Son code de sortie n'est pas lu : un refus de
-   droits ne laisse aucune trace. Grâce au mutex
+   est loggé (`Log.Warn`), jamais bloquant pour le démarrage. Sans démarrage auto, l'échec de la suppression est attendu
+   (tâche absente) : il est tracé en information, pas en avertissement. Grâce au mutex
    single-instance, si l'app tournait déjà au réveil, ce lancement automatique se contente de
    sortir (`--wake-relaunch` court-circuite le réveil de fenêtre du point 2) — seul le cas où le
-   process n'existe plus (disparu pendant la veille, ou quitté avant par l'Utilisateur) aboutit à un vrai
+   process n'existe plus (disparu pendant la veille) aboutit à un vrai
    relancement.
+
+   **Quitter** (menu tray ou bouton de la fenêtre) supprime la tâche : un Wallflow quitté exprès ne
+   revient pas au réveil, et le lancement suivant la recrée. La fermeture de session la laisse en place
+   (`Shutdown(sessionEnding: true)`). La suppression attend une création encore en cours ; chaque appel à
+   `schtasks` est attendu 5 s au plus. Un délai dépassé ou un code de sortie en échec est journalisé.
 
 ### Appliquer un réglage de lecture
 

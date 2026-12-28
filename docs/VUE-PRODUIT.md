@@ -104,6 +104,7 @@ flowchart TD
 5. Au redémarrage de Windows, le wallpaper revient sans aucune action, tant que « Démarrer avec
    Windows » est activé dans les Réglages (il l'est par défaut) ; même chose si l'application
    avait disparu pendant une longue mise en veille prolongée — elle se relance toute seule au réveil.
+   Une application fermée avec **Quitter**, elle, ne revient pas au réveil.
    Et si c'est Windows qui a repris la main sur le bureau pendant la veille, l'application s'en
    aperçoit en 30 secondes au plus et se réinstalle d'elle-même : plus de bureau noir au réveil.
 6. À tout moment, **Retirer le fond d'écran** (depuis la fenêtre ou la zone de notification) rend le

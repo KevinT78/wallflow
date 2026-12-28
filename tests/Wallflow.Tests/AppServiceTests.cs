@@ -1001,6 +1001,74 @@ public class AppServiceTests
         Assert.Contains("Wallflow_WakeRelaunch", args);
     }
 
+    // Sans ça, la tâche de réveil relançait à la sortie de veille un Wallflow quitté exprès.
+    [Theory]
+    [InlineData(false, "/create,/delete")]
+    [InlineData(true, "/create")] // fermeture de session : la tâche reste, et schtasks ne la retarde pas
+    public void Shutdown_DeletesWakeTaskOnlyWhenUserQuits(bool sessionEnding, string expected)
+    {
+        using var iso = new TestIsolation();
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var created = new ManualResetEventSlim();
+        AppService.Schtasks = args =>
+        {
+            // Création encore en cours au moment de Quitter : la suppression doit passer après.
+            if (args[0] == "/create") Thread.Sleep(200);
+            calls.Enqueue(args[0]);
+            if (args[0] == "/create") created.Set();
+        };
+        var svc = new AppService(new FakePlayerManager());
+
+        svc.Shutdown(sessionEnding);
+        Assert.True(created.Wait(5000));
+
+        Assert.Equal(expected, string.Join(",", calls));
+    }
+
+    // Une première création lente ne doit pas finir après la suppression et remettre la tâche.
+    [Fact]
+    public void Shutdown_DeletesWakeTaskAfterEveryPendingWrite()
+    {
+        using var iso = new TestIsolation();
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var started = 0;
+        AppService.Schtasks = args =>
+        {
+            if (Interlocked.Increment(ref started) == 1) Thread.Sleep(400);
+            calls.Enqueue(args[0]);
+        };
+        var svc = new AppService(new FakePlayerManager());
+        SpinWait.SpinUntil(() => Volatile.Read(ref started) == 1, 5000);
+        svc.SetAutoStart(true); // seconde écriture pendant la première
+
+        svc.Shutdown();
+        Thread.Sleep(600);
+
+        Assert.Equal("/create,/create,/delete", string.Join(",", calls));
+    }
+
+    // Décocher puis Quitter aussitôt : la suppression lancée par la case doit finir avant la sortie.
+    [Fact]
+    public void Shutdown_WaitsForPendingWakeTaskWriteWhenAutoStartWasJustDisabled()
+    {
+        using var iso = new TestIsolation();
+        var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var started = new ManualResetEventSlim();
+        AppService.Schtasks = args =>
+        {
+            started.Set();
+            Thread.Sleep(200);
+            calls.Enqueue(args[0]);
+        };
+        var svc = new AppService(new FakePlayerManager());
+        Assert.True(started.Wait(5000)); // la création du lancement est partie
+        svc.SetAutoStart(false);
+
+        svc.Shutdown();
+
+        Assert.Equal("/create,/delete,/delete", string.Join(",", calls));
+    }
+
     [Fact]
     public void Constructor_RestorationThrows_DoesNotCrash()
     {
