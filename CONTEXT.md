@@ -48,8 +48,8 @@ d'écran`.
 _Avoid_: supprimer (aucun fichier n'est effacé du disque)
 
 **Pause manuelle** :
-Arrêt de la lecture décidé par l'`Utilisateur` (bouton de la fenêtre ou menu du tray). Ne se lève
-que par l'`Utilisateur`.
+Arrêt de la lecture décidé par l'`Utilisateur` (bouton de la fenêtre ou menu de l'icône de la zone de
+notification). Ne se lève que par l'`Utilisateur`.
 _Avoid_: stop (la lecture reprend où elle en était, rien n'est déchargé)
 
 **Pause auto** :
@@ -60,12 +60,17 @@ touche tous les écrans à la fois et se lève seule quand la condition dispara�
 désactivée, aucune de ces conditions ne met en pause.
 
 **Retirer le fond d'écran** :
-Action de l'`Utilisateur` (bouton fenêtre ou menu tray) qui supprime le `Wallpaper` actif : il n'y
-a plus de wallpaper courant, le bureau Windows natif est rendu (`Restauration du bureau`), mais
-l'app reste vivante dans le tray. Réversible en cliquant un `Récents`. Persistant : au démarrage
-suivant, sans wallpaper courant, le bureau reste normal. Distinct de `Pause manuelle` (qui fige
+Action de l'`Utilisateur` (bouton de la fenêtre ou menu de l'icône de la zone de notification) qui arrête
+d'afficher le `Wallpaper` actif, sans toucher au fichier : il n'y a plus de wallpaper courant, le bureau
+Windows natif est rendu (`Restauration du bureau`), mais l'app reste ouverte dans la zone de
+notification. Réversible en cliquant un `Récents`. Persistant : au démarrage suivant, sans wallpaper courant, le bureau reste normal. Distinct de `Pause manuelle` (qui fige
 l'image sans rendre le bureau) et de `Quitter` (qui ferme l'app).
 _Avoid_: stop, arrêter (ambigus avec la pause)
+
+**Restauration du bureau** :
+Rendre à l'`Utilisateur` son fond Windows, au `Retirer le fond d'écran` et au `Quitter`. Wallflow
+demande à Windows de repeindre le fond enregistré et, si une image fixe l'avait remplacé, remet celui
+d'origine. Sans cette demande, le bureau reste blanc.
 
 **Réglages** :
 Ce que le produit persiste et restaure : démarrage avec Windows, pause auto, les `Réglages de
@@ -73,11 +78,15 @@ lecture`, le `Wallpaper` courant et les `Récents`.
 _Avoid_: préférences, options, settings (dans la prose)
 
 **Réglages de lecture** :
-Les trois réglages qui gouvernent comment le `Wallpaper` est joué : **cadrage** (cover / fit /
-fill), **boucle** (on/off) et **vitesse** — persistée en continu (0.25x–2x à la lecture) mais l'UI n'expose que
-4 paliers atteignables (0.5x, 1x, 1.5x, 2x). Globaux (pas par wallpaper), appliqués
-immédiatement, persistés. Boucle et vitesse ne concernent que les wallpapers animés. Le son est retiré du produit (`Wallpaper` toujours muet, aucun contrôle
-de volume) — voir écart DESIGN.md du 2026-08-10.
+Trois réglages, communs à tous les wallpapers, appliqués et enregistrés immédiatement :
+
+- **cadrage** : cover (« Remplir » dans Windows), fit (« Ajuster ») ou fill (« Étirer ») ;
+- **boucle** : oui ou non ;
+- **vitesse** : 0,5x, 1x, 1,5x ou 2x.
+
+Une image fixe ne suit que le cadrage. Il n'y a pas de réglage du son : un `Wallpaper` est toujours
+muet (DESIGN.md, écart du 2026-08-10).
+
 _Avoid_: options de lecture, paramètres vidéo, volume, muet (ce ne sont plus des réglages)
 
 **Diaporama Windows** :
@@ -92,26 +101,18 @@ _Avoid_: slideshow, diaporama (sans « Windows » — ce n'est pas une fonction 
 
 ### Faux-amis à ne pas confondre
 
-- **Pause manuelle** vs **Pause auto** : deux drapeaux distincts — la fin d'un jeu plein écran lève
-  la pause auto mais ne doit jamais lever une pause manuelle posée avant.
-- **`Wallpaper`** (l'objet du produit) vs **fond d'écran Windows** (le réglage natif de l'OS) :
-  pour un `Wallpaper` animé, Wallflow n'utilise pas le mécanisme natif ; il affiche sa propre fenêtre
-  derrière les icônes. Une image fixe, elle, est posée comme fond d'écran Windows : Wallflow note
-  alors le fond d'origine et le remet au `Retirer le fond d'écran` ou au `Quitter`. Avec un
-  `Wallpaper` animé, le réglage natif reste enregistré, mais l'écran ne le réaffiche **pas** tout seul quand Wallflow
-  retire sa fenêtre : Wallflow doit explicitement demander à Windows de le repeindre
-  (`Restauration du bureau`), sinon le bureau reste blanc.
-
-**Restauration du bureau** :
-Action de rendre à l'`Utilisateur` son fond d'écran Windows natif : repeindre le fond enregistré et,
-si une image fixe l'avait remplacé, remettre celui d'origine. Déclenchée quand l'app quitte et par `Retirer le fond d'écran`. Sans elle, retirer la
-fenêtre de Wallflow laisse un bureau blanc.
+- **Pause manuelle** vs **Pause auto** : la fin d'un jeu plein écran lève la pause auto, jamais une pause
+  manuelle posée avant.
+- **`Wallpaper`** (l'objet du produit) vs **fond d'écran Windows** (le réglage natif de l'OS) : un
+  `Wallpaper` animé s'affiche dans une fenêtre de Wallflow, derrière les icônes, sans toucher au
+  réglage natif. Une image fixe, elle, remplace ce réglage ; Wallflow note le fond d'origine pour le
+  rendre (`Restauration du bureau`).
 - **`Wallpaper`** (l'objet de Wallflow) vs **`Diaporama Windows`** (le réglage natif de l'OS qui fait
   défiler des images) : Wallflow ne propose pas de diaporama ; il coupe celui de Windows pendant qu'un
   `Wallpaper` est actif, puis le restaure. Ne pas confondre non plus avec les `Récents`, qui ne
   défilent pas tout seuls.
-- **`Récents`** (historique re-cliquable) vs bibliothèque (n'existe pas : aucun fichier n'est copié
-  ni géré, Wallflow pointe vers les fichiers de l'`Utilisateur` là où ils sont).
-- **`Retirer des récents`** (ôte une vignette de la grille, la lecture continue) vs `Retirer le fond
-  d'écran` (arrête le `Wallpaper` actif et rend le bureau natif). Retirer des récents l'entrée du
-  wallpaper actif ne déclenche jamais un `Retirer le fond d'écran`.
+- **`Récents`** (historique re-cliquable) vs bibliothèque (n'existe pas : Wallflow pointe vers les fichiers
+  de l'`Utilisateur` là où ils sont, sans les déplacer ni les modifier. Il ne garde de son côté qu'une copie
+  convertie des GIF et WebP, et une copie du fond d'origine tant qu'une image fixe le remplace).
+- **`Retirer des récents`** vs `Retirer le fond d'écran` : le premier n'ôte qu'une vignette, le second rend
+  le bureau. Voir leurs définitions.
