@@ -14,7 +14,7 @@ Source de vérité produit. Tout écart doit être argumenté ici avant d'être 
 | Sujet | Décision |
 |---|---|
 | Cible | App distribuable, Windows 10/11 uniquement |
-| Formats | GIF, WebP animé, mp4 (H.264, HEVC), webm (VP8, VP9), mkv selon les codecs Windows, images fixes (jpg, png, bmp) — pas de HTML, pas d'AV1. **Écart (2026-12-12)**, voir la section dédiée ci-dessous. |
+| Formats | GIF, WebP animé, mp4 (H.264, HEVC, AV1), webm (VP8, VP9), mkv selon les codecs Windows, images fixes (jpg, png, bmp) — pas de HTML. **Écart (2026-12-12)**, voir la section dédiée ci-dessous. |
 | Stack | .NET 8 + WPF, lecteur vidéo de Windows (Media Foundation, `IMFMediaEngine` via `Vortice.MediaFoundation`), P/Invoke pour WorkerW. **Écart (2026-12-12)** : remplace libmpv. |
 | Multi-écran | Même wallpaper sur tous les écrans (un lecteur vidéo par écran ; une image fixe passe par le fond Windows, sans lecteur) |
 | Performance | Pause automatique si app en plein écran OU sur batterie/économie d'énergie. **Écart (passe d'améliorations 2026-09-12, voir section dédiée ci-dessous)** : étendue à la fenêtre maximisée et au verrou de session, et rendue débrayable (toggle Réglages) — « non négociable » ne tenait plus dès lors qu'un toggle existe. |
@@ -46,9 +46,9 @@ non-objectif (pas d'écran dédié, pas de settings avancés).
 **Le premier bullet ci-dessus (Fluent/Windows 11 natif, accent discret) ne s'applique plus à la
 fenêtre principale.** Décision prise après grilling + prototype côte-à-côte (Option A « accent
 vermillon seul sur chrome Fluent/Mica » vs Option B « palette et police complètes ») : Option B
-retenue. La fenêtre adopte la palette du design system Vermillon (tokens extraits dans
-[docs/design/vermillon-tokens.md](docs/design/vermillon-tokens.md)) — fond crème `#F4F2F0`,
-encre `#0E0D12`, accent vermillon `#FF3B21`, secondaire lavande `#A99BC1`, ombres portées
+retenue. La fenêtre adopte la palette du design system Vermillon (tokens dans
+[Vermillon.xaml](src/Wallflow/Resources/Vermillon.xaml)) — fond crème `#F4F2F0`,
+encre `#0E0D12`, accent vermillon `#FF3B21`, secondaire lavande `#E4E0EA` et `#5B5470`, ombres portées
 **dures** sans flou, coins quasi jamais arrondis, titre en serif éditoriale (`Shippori Mincho`,
 à embarquer comme police réelle en implémentation). Wpf.Ui reste la lib de composants sous-jacente
 (pas de nouvelle dépendance), mais son thème Fluent/Mica par défaut est remplacé par ces tokens.
@@ -189,8 +189,8 @@ re-mesuré avec ce lecteur.
 Ce que ça change :
 
 - **Formats** : mp4 H.264 sans rien installer ; HEVC demande « Extensions vidéo HEVC » et webm
-  VP8/VP9 les extensions Web Media / VP9 (Microsoft Store) ; mkv dépend des codecs de Windows ; AV1
-  n'est pas lu.
+  VP8/VP9 les extensions Web Media / VP9 (Microsoft Store) ; mkv dépend des codecs de Windows ; mp4
+  AV1 demande « AV1 Video Extension » (Microsoft Store).
 - **GIF / WebP** : la conversion ffmpeg en mp4 devient obligatoire (le lecteur ne les lit pas).
   L'ancien fond reste affiché pendant la conversion ; sans `ffmpeg.exe` ou sur échec, message
   d'erreur. Remplace « l'original joue pendant la conversion ».
@@ -203,6 +203,6 @@ Ce que ça change :
 
 - **WorkerW** : technique non documentée par Microsoft (SendMessage 0x052C sur Progman) — peut casser sur une mise à jour Windows. Référence d'implémentation : code source de Lively Wallpaper.
 - **Poids** : ~~`mpv-2.dll` pèse ~50-70 Mo → le zip portable fera ~60-80 Mo.~~ libmpv retirée (2026-12-12) ; seul `ffmpeg.exe` (build minimal, 5,6 Mo) reste embarqué comme binaire natif.
-- **Codecs** : HEVC, VP8 et VP9 dépendent d'extensions Windows absentes de certaines installations ; les éditions N de Windows n'ont pas Media Foundation.
+- **Codecs** : HEVC, AV1, VP8 et VP9 dépendent d'extensions Windows absentes de certaines installations ; les éditions N de Windows n'ont pas Media Foundation.
 - **SmartScreen** : binaire non signé → avertissement au premier lancement. Accepté pour la v1.
 - **Portable + auto-start** : si l'utilisateur déplace le dossier, la clé `Run` pointe dans le vide → l'app réécrit sa clé à chaque lancement.

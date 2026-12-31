@@ -693,7 +693,8 @@ La lecture dépend de Windows :
 - mp4 H.264 : sans rien installer ;
 - mp4 HEVC : « Extensions vidéo HEVC » (Microsoft Store) ;
 - webm VP8/VP9 : extensions Web Media / VP9 (Microsoft Store) ;
-- mkv : selon les codecs présents dans Windows ; AV1 n'est pas lu ;
+- mp4 AV1 : « AV1 Video Extension » (Microsoft Store) ;
+- mkv : selon les codecs présents dans Windows ;
 - GIF et WebP : convertis en mp4 par ffmpeg ;
 - jpg, jpeg, png, bmp : posés comme fond d'écran Windows.
 
