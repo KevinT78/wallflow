@@ -16,7 +16,7 @@ vérification technique (commande PowerShell à coller).
    .\src\Wallflow\bin\Debug\net8.0-windows\wallflow.exe
    ```
    Prérequis : `lib\ffmpeg.exe` existe (copié par le csproj à côté de l'exe). Pour les fichiers HEVC et
-   webm : extensions de codecs du Microsoft Store installées.
+   webm : extensions de codecs du Microsoft Store installées, sauf « AV1 Video Extension » (cas de l'AV1, §1).
    Fenêtre visible = la fenêtre Wallflow. Wallpaper jouant = vérifiable à l'œil sur le bureau.
 2. Journal des traces silencieuses (à garder ouvert pendant tous les tests) :
    ```powershell
@@ -45,7 +45,7 @@ d'un écran noir ou figé.
 - Une Snackbar rouge apparaît **en bas de la fenêtre**, titre « Impossible d'appliquer », pendant 4 s
   (« Windows ne sait pas lire « corrompu.mp4 »… »).
 - Le wallpaper précédent revient (sans précédent : le bureau natif).
-- Même résultat avec `tools\bench-media\av1-illisible.mp4` (AV1 non lu).
+- Même résultat avec `tools\bench-media\av1-illisible.mp4` (AV1 non lu sans « AV1 Video Extension » du Microsoft Store).
 
 **Vérification technique** :
 - `settings.json` : `LastWallpaper` est revenu au wallpaper précédent. Le fichier illisible reste

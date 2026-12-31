@@ -7,7 +7,7 @@ Wallflow est une app de bureau WPF/.NET locale, sans serveur, base de données n
 ## À faire
 
 ### 1. Vérifier les binaires natifs avant de zipper (faible)
-- Où : `tools/setup-binaries.sh:333` (renvoie vers `releases/latest` de GitHub), `tools/package.ps1:25-26`.
+- Où : `tools/setup-binaries.sh:342` (renvoie vers `releases/latest` de GitHub), `tools/package.ps1:25-26`.
 - Risque : `ffmpeg.exe` est téléchargé (ou compilé) à la main puis embarqué dans le zip sans hash ni signature. Une source compromise = exécution de code chez les utilisateurs du zip.
 - Correctif : épingler une version et comparer un SHA256 attendu dans `package.ps1` avant de zipper.
 

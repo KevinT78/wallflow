@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile un ffmpeg.exe minimal pour Wallflow : seulement ce que WallpaperCache.ConvertAsync utilise
 # (lecture GIF / WebP fixe ou animé, encodeur libx264, mp4, filtre scale). Même commit ffmpeg que
-# le build BtbN complet qu'il remplace (le WebP animé n'existe pas encore dans une release taguée).
+# le build BtbN complet qu'il remplace (le WebP animé n'est arrivé dans une release taguée qu'en 9.0).
 #
 # Prérequis : MSYS2 (winget install --id MSYS2.MSYS2 -e). Lancer depuis la racine du dépôt :
 #   C:/msys64/usr/bin/env MSYSTEM=MINGW64 CHERE_INVOKING=1 /usr/bin/bash -lc tools/build-ffmpeg-min.sh

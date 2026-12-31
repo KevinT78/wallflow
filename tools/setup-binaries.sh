@@ -231,25 +231,33 @@ place_binary() {
     printf '  %s✓ déjà au bon endroit%s lib/%s\n' "$GREEN" "$RESET" "$name"
     return 0
   fi
-  cp -- "$src" "$dest"
+  if ! cp -- "$src" "$dest"; then
+    warn "copie impossible vers lib/$name (fichier en lecture seule ou utilisé ?)"
+    SKIPPED+=("lib/$name — copie ratée, à refaire à la main depuis $src")
+    return 1
+  fi
   printf '  %s✓ copié%s → lib/%s (%s Mo)\n' "$GREEN" "$RESET" "$name" "$(size_mb "$dest")"
 }
 
 # collect_binary NOM_FICHIER DEST — s'assure que DEST existe.
 # Cherche d'abord le fichier dans ~/Downloads (et ses sous-dossiers d'archive
 # extraite), propose la copie ; sinon demande le chemin à la main. Idempotent :
-# ne fait rien si le binaire est déjà en place.
+# ne fait rien si un binaire qui lit les WebP animés est déjà en place.
 collect_binary() {
   local name="$1" dest="$2" found src
 
   if have_binary "$dest"; then
-    printf '  %s✓ déjà en place%s lib/%s (%s Mo)\n' \
-      "$GREEN" "$RESET" "$name" "$(size_mb "$dest")"
-    return 0
+    # Un binaire qui ne s'exécute pas est gardé : l'étape dit ensuite comment le débloquer.
+    if ! ffmpeg_version "$dest" >/dev/null || decodes_animated_webp "$dest"; then
+      printf '  %s✓ déjà en place%s lib/%s (%s Mo)\n' \
+        "$GREEN" "$RESET" "$name" "$(size_mb "$dest")"
+      return 0
+    fi
+    warn "lib/$name est en place mais ne lit pas les WebP animés : à remplacer."
   fi
 
   # Candidat le plus récemment modifié sous ~/Downloads (profondeur 3 : couvre
-  # Downloads/ffmpeg-n8.1-.../bin après extraction). Trié par mtime décroissant
+  # Downloads/ffmpeg-n9.1-.../bin après extraction). Trié par mtime décroissant
   # pour tomber sur le dernier build téléchargé quand il y en a plusieurs.
   if [[ -d "$DOWNLOADS" ]]; then
     found=$(find "$DOWNLOADS" -maxdepth 3 -name "$name" -type f -printf '%T@\t%p\n' \
@@ -258,7 +266,7 @@ collect_binary() {
       say "Trouvé : $found"
       note "  (modifié le $(date -r "$found" '+%d/%m/%Y %H:%M' 2>/dev/null || echo '?'))"
       if confirm "Copier ce fichier vers lib/$name ?"; then
-        place_binary "$found" "$dest" "$name"
+        place_binary "$found" "$dest" "$name" || return 1
         return 0
       fi
     fi
@@ -270,12 +278,17 @@ collect_binary() {
     read -r src || true
     src=$(clean_path "$src")
     if [[ -z "$src" ]]; then
+      # Un ancien binaire reste utilisable : l'étape dit ensuite ce qui lui manque.
+      if have_binary "$dest"; then
+        note "lib/$name actuel conservé."
+        return 0
+      fi
       SKIPPED+=("lib/$name — à copier à la main dans $LIB_DIR")
       warn "$name non fourni — l'app ne pourra pas s'en servir"
       return 1
     fi
     if have_binary "$src"; then
-      place_binary "$src" "$dest" "$name"
+      place_binary "$src" "$dest" "$name" || return 1
       return 0
     fi
     warn "introuvable ou trop petit (< ${MIN_MB} Mo attendu) : $src"
@@ -296,17 +309,13 @@ ffmpeg_version() {
   printf '%s' "$out" | head -n1 | awk '{print $3}'
 }
 
-# version_ok VERSION — la version satisfait-elle le minimum 7.1 ?
-# Un build git master (N-…) est plus récent que n'importe quelle release : accepté.
-version_ok() {
-  local v="$1" maj min
-  [[ -z "$v" ]] && return 1
-  [[ "$v" == N-* ]] && return 0
-  [[ "$v" =~ ^([0-9]+)\.([0-9]+) ]] || return 1
-  maj="${BASH_REMATCH[1]}"; min="${BASH_REMATCH[2]}"
-  (( maj > 7 )) && return 0
-  (( maj < 7 )) && return 1
-  (( min >= 1 ))
+# decodes_animated_webp CHEMIN — ce ffmpeg a-t-il le décodeur de WebP animé ?
+# On lit la liste des décodeurs, pas la version : le build minimal s'annonce « 8.0.git » et l'a,
+# la release 8.1 ne l'a pas.
+decodes_animated_webp() {
+  local out
+  out=$("$1" -hide_banner -decoders 2>/dev/null) || return 1
+  [[ "$out" == *" webp_anim "* ]]
 }
 
 banner "Wallflow — binaire de dev (ffmpeg)"
@@ -327,12 +336,12 @@ pause "Prêt ?"
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
 stage "ffmpeg.exe" 2
-say "ffmpeg ≥ 7.1 requis : c'est la version qui décode le WebP animé."
+say "ffmpeg ≥ 9.0 requis : les versions d'avant ne lisent pas les WebP animés."
 note "Obligatoire dans lib/ : l'app ne prend ffmpeg qu'à côté de son exe, jamais"
 note "dans le PATH (sécurité). Sans lui, les GIF et WebP animés ne s'affichent pas."
 open_url "https://github.com/BtbN/FFmpeg-Builds/releases/latest"
-step "Dans les Assets, prends une build win64 numérotée en ≥ 7.1, p. ex."
-note "    ffmpeg-n8.1-latest-win64-gpl-8.1.zip"
+step "Dans les Assets, prends une build win64 numérotée en ≥ 9.0, p. ex."
+note "    ffmpeg-n9.1-latest-win64-gpl-9.1.zip"
 note "  (évite 'master-latest' : version non numérotée, plus dure à vérifier)"
 step "Extrais le .zip (Windows le fait nativement, pas besoin de 7-Zip)."
 step "Le binaire est dans bin/ : bin/ffmpeg.exe, et lui seul."
@@ -344,13 +353,13 @@ if collect_binary "ffmpeg.exe" "$LIB_DIR/ffmpeg.exe"; then
   if [[ -z "${FFMPEG_V:-}" ]]; then
     warn "impossible de lire la version — fichier bloqué par Windows ?"
     note "Clic droit sur ffmpeg.exe → Propriétés → cocher 'Débloquer'."
-    SKIPPED+=("vérifier que lib/ffmpeg.exe s'exécute et est en ≥ 7.1")
-  elif version_ok "$FFMPEG_V"; then
-    printf '  %s✓ ffmpeg %s%s (≥ 7.1)\n' "$GREEN" "$FFMPEG_V" "$RESET"
+    SKIPPED+=("vérifier que lib/ffmpeg.exe s'exécute et lit les WebP animés")
+  elif decodes_animated_webp "$LIB_DIR/ffmpeg.exe"; then
+    printf '  %s✓ ffmpeg %s%s (lit les WebP animés)\n' "$GREEN" "$FFMPEG_V" "$RESET"
   else
-    warn "ffmpeg $FFMPEG_V < 7.1 — le WebP animé ne sera pas décodé."
-    note "Reprends un asset win64 numéroté ≥ 7.1 dans la release BtbN."
-    SKIPPED+=("remplacer lib/ffmpeg.exe par une version ≥ 7.1 (actuelle : $FFMPEG_V)")
+    warn "ffmpeg $FFMPEG_V ne lit pas les WebP animés."
+    note "Reprends un asset win64 numéroté ≥ 9.0 dans la release BtbN."
+    SKIPPED+=("remplacer lib/ffmpeg.exe par une version ≥ 9.0 (actuelle : $FFMPEG_V)")
   fi
 fi
 pause "Continuer vers la vérification ?"
@@ -375,16 +384,16 @@ if (( BINARIES_OK == 0 )); then
 fi
 
 say ""
-if command -v dotnet >/dev/null 2>&1 && confirm "Lancer 'dotnet build' pour valider ?"; then
+if command -v dotnet >/dev/null 2>&1 && confirm "Lancer 'dotnet build src/Wallflow' pour valider ?"; then
   say "Build en cours…"
-  if (cd "$REPO_ROOT" && dotnet build -v quiet --nologo); then
+  if (cd "$REPO_ROOT" && dotnet build src/Wallflow -v quiet --nologo); then
     printf '  %s✓ build vert%s\n' "$GREEN" "$RESET"
   else
     warn "le build a échoué — la sortie ci-dessus dit pourquoi"
-    SKIPPED+=("dotnet build en échec — à corriger")
+    SKIPPED+=("dotnet build src/Wallflow en échec — à corriger")
   fi
 else
-  SKIPPED+=("vérifier le build : dotnet build")
+  SKIPPED+=("vérifier le build : dotnet build src/Wallflow")
 fi
 # ──────────────────────────────────────────────────────────────────────────
 

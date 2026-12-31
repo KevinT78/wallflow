@@ -34,7 +34,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- ffmpeg ≥ 7.1 requis (décodage webp animé) — conversion GIF/webp → mp4 du cache -->
+    <!-- ffmpeg ≥ 9.0 requis (décodage webp animé), ou le build minimal — conversion GIF/webp → mp4 du cache -->
     <None Include="..\..\lib\ffmpeg.exe" Link="ffmpeg.exe"
           CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\lib\ffmpeg.exe')" />
   </ItemGroup>

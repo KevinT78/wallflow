@@ -30,12 +30,13 @@ Les vidéos sont lues par le lecteur intégré à Windows (Media Foundation).
 |--------|-----------|
 | mp4 H.264 | aucune |
 | mp4 HEVC | « Extensions vidéo HEVC » (Microsoft Store) |
+| mp4 AV1 | « AV1 Video Extension » (Microsoft Store) |
 | webm VP8 / VP9 | extensions « Web Media » / « VP9 » (Microsoft Store) |
 | mkv | selon les codecs présents dans Windows |
 | GIF, WebP | convertis en vidéo au premier usage ([détails](./docs/VUE-PRODUIT.md#quels-fichiers-fonctionnent)) |
 | jpg, jpeg, png, bmp | posés comme fond d'écran Windows ; le fond d'origine est rendu au Retirer / Quitter |
 
-AV1 n'est pas lu. Un fichier illisible affiche un message d'erreur dans la fenêtre, si elle est ouverte, et le fond
+Un fichier illisible affiche un message d'erreur dans la fenêtre, si elle est ouverte, et le fond
 précédent revient.
 
 Sur une édition N de Windows, Media Foundation peut manquer : les vidéos, GIF et WebP ne s'affichent alors pas.
@@ -48,10 +49,6 @@ d'abord (environ 4 minutes, relançable sans risque) :
 ```bash
 bash tools/setup-binaries.sh
 ```
-
-> Le script conseille une version numérotée, comme la 8.1 : elle ne lit pas les WebP animés. Prends
-> plutôt le zip `win64-gpl` de `master-latest`, que le script accepte aussi. À la fin, refuse le
-> `dotnet build` qu'il propose : il le lance à la racine, où il n'y a aucun projet, et échoue.
 
 Puis, depuis la racine du dépôt :
 
@@ -72,5 +69,5 @@ L'application est dans `src/Wallflow/bin/Debug/net8.0-windows/wallflow.exe`.
 
 - le build minimal (5,6 Mo) : `tools/build-ffmpeg-min.sh`, puis `tools/verify-ffmpeg-min.sh` (mode
   d'emploi en tête des scripts) ;
-- à défaut [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/latest), le zip `win64-gpl` de
-  `master-latest` (145 Mo). Les versions 8.1 et antérieures ne lisent pas les WebP animés.
+- à défaut [BtbN](https://github.com/BtbN/FFmpeg-Builds/releases/latest), le zip `win64-gpl`
+  numéroté 9.1. Les versions 8.1 et antérieures ne lisent pas les WebP animés.

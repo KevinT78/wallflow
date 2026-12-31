@@ -72,10 +72,9 @@ d'elle-même : plus de bureau noir au réveil.
 ## Quels fichiers fonctionnent
 
 - **Sans rien installer** : GIF, WebP animés, images jpg, png et bmp, et les mp4 H.264.
-- **Avec une extension du Microsoft Store** : les mp4 HEVC (« Extensions vidéo HEVC ») et les webm VP8 ou
-  VP9 (« Web Media » / « VP9 »).
+- **Avec une extension du Microsoft Store** : les mp4 HEVC (« Extensions vidéo HEVC »), les mp4 AV1
+  (« AV1 Video Extension ») et les webm VP8 ou VP9 (« Web Media » / « VP9 »).
 - **Selon les codecs présents dans Windows** : les mkv.
-- **Jamais** : les vidéos AV1.
 
 Un GIF ou un WebP est d'abord converti en vidéo : l'ancien fond reste affiché pendant ce temps, et le
 fichier d'origine n'est pas modifié. Les fois suivantes, l'animation démarre directement : la copie est
